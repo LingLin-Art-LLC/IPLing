@@ -1,0 +1,11 @@
+# IPLing landmarks — IPs whose location YOU know (your VPS, office, a friend's
+# server, your ISP's PoP...). They get pinged and traced like everything else,
+# but their bearing on the map is pinned, so every host whose route shares
+# routers with them gets triangulated against a fixed point.
+#
+# Format:   ip | latitude | longitude | label
+# Example:  203.0.113.10 | 13.75 | 100.50 | my-vps
+#
+# Prefer unicast addresses (a single physical box). Anycast services such as
+# public DNS resolvers answer from the nearest of many sites, so they make poor
+# landmarks.

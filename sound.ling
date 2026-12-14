@@ -1,0 +1,464 @@
+# ============================================================
+# sound.ling — IPLing's voice. The page you are on chooses the
+# paradigm; the others step back to a whisper.
+#
+#   OVERVIEW  clockwork      tick-tock paced by live connections over
+#                            a root-and-fifth drone that follows throughput
+#   MAP       constellation  a pentatonic chime per new host (pitched by
+#                            registry), soft pops as packets reach home,
+#                            a sine drone that sinks with the mean distance
+#   CONNS     loom           a tick for each flow that opens, a tock for
+#                            each that closes, a low reed underneath
+#   PING      sonar          each reply a sine pitched by its round trip,
+#                            a thud for a lost probe, a tick at twelve
+#   TRACE     descent        each hop a chime one step down the scale, the
+#                            drone deepening as the path gets longer
+#   DNS       chimes         one per answer, staggered, voiced by type
+#   WHOIS     bells          one per registry asked, a chord at the end
+#   PACKETS   rain           pops at the packet rate, SYN high, FIN low
+#   IFACE     choir          one sine voice per interface, its pitch the
+#                            traffic on it
+#
+# SOUND switches it all; VOL (0..6, also the - and = keys) scales it.
+# Tone slots 0..4 carry the drones; one-shots are audio_blip on a
+# desktop and the spare tone voices 5..7 on LingOS (no audio_blip
+# there), switched off by a timer. Staggered notes wait in a queue.
+# ============================================================
+
+fn snd_init() {
+    audio_volume(0.5)
+    st_set("snd_tab", 0.0 - 1.0)
+    return 0
+}
+
+fn snd_gain() {
+    if st_get("p_sound", 1.0) < 1.0 { return 0.0 }
+    return st_get("p_vol", 3.0) / 4.0
+}
+
+fn snd_boost() {
+    if st_get("os_win", 1.0) > 0.5 { return 1.0 }
+    return 14.0
+}
+
+# the page's own voice is full; the others whisper
+fn snd_on(tab) {
+    if st_get("tab", 0.0) == tab { return 1.0 }
+    return 0.22
+}
+
+fn snd_blip(freq, dur, wave, amp) {
+    bind g = snd_gain()
+    if g <= 0.0 { return 0 }
+    bind a = amp * g
+    if a < 0.0005 { return 0 }
+    if st_get("os_win", 1.0) > 0.5 {
+        audio_blip(freq, dur, wave, a)
+        return 0
+    }
+    bind slot = 5.0 + st_get("blip_rr", 0.0)
+    st_set("blip_rr", (st_get("blip_rr", 0.0) + 1.0) % 3.0)
+    audio_tone(slot, 0.0, 0.0, 1.0, 8.0, freq, clampf(a * snd_boost() * 2.2, 0.0, 0.6), 0.0, 0.0, wave)
+    st_set("blip_off_" + num_str(slot), time_now() + dur)
+    return 0
+}
+
+fn snd_blip_update(t) {
+    bind slot = 5.0
+    while slot < 8.0 {
+        bind k = "blip_off_" + num_str(slot)
+        bind off = st_get(k, 0.0)
+        if off > 0.0 {
+            if t >= off {
+                audio_tone(slot, 0.0, 0.0, 1.0, 8.0, 440.0, 0.0, 0.0, 0.0, "sine")
+                st_set(k, 0.0)
+            }
+        }
+        bind slot = slot + 1.0
+    }
+    return 0
+}
+
+# a drone on slot, eased toward its target loudness
+fn snd_tone(slot, freq, amp, lr, ld) {
+    bind k = "ta_" + num_str(slot)
+    bind cur = st_get(k, 0.0)
+    bind cur = cur + (amp - cur) * 0.08
+    st_set(k, cur)
+    bind f = freq
+    bind a = cur * snd_gain()
+    if st_get("os_win", 1.0) < 0.5 {
+        if f < 200.0 { bind f = f * 4.0 }
+        bind a = clampf(a * snd_boost(), 0.0, 0.4)
+    }
+    audio_tone(slot, 0.0, 0.0, 1.0, 8.0, f, a, lr, ld)
+    return 0
+}
+
+# ---------- musical helpers ----------
+# the pentatonic scale over A: step k (may be negative) -> Hz
+fn penta(base, k) {
+    bind sc = [0.0, 2.0, 4.0, 7.0, 9.0]
+    bind oct = floor(k / 5.0)
+    bind i = k - oct * 5.0
+    return base * pow(2.0, (list_get(sc, i) + oct * 12.0) / 12.0)
+}
+
+# a soft chime: the note and a quieter fifth and octave above it
+fn chime(f, amp) {
+    snd_blip(f, 0.32, "sine", amp)
+    snd_blip(f * 1.5, 0.22, "sine", amp * 0.35)
+    snd_blip(f * 2.0, 0.14, "sine", amp * 0.2)
+    return 0
+}
+
+fn tick(amp) {
+    snd_blip(2350.0, 0.012, "tri", amp)
+    return 0
+}
+
+fn tock(amp) {
+    snd_blip(1180.0, 0.02, "tri", amp)
+    snd_blip(590.0, 0.03, "sine", amp * 0.6)
+    return 0
+}
+
+fn pop(f, amp) {
+    snd_blip(f, 0.018, "sine", amp)
+    snd_blip(f * 0.5, 0.03, "sine", amp * 0.5)
+    return 0
+}
+
+# ---------- the queue: notes due later ----------
+fn sq_add(delay, freq, dur, wave, amp) {
+    st_lpush("sq_t", time_now() + delay)
+    st_lpush("sq_f", freq)
+    st_lpush("sq_d", dur)
+    st_lpush("sq_w", wave)
+    st_lpush("sq_a", amp)
+    return 0
+}
+
+fn sq_run(t) {
+    bind n = st_llen("sq_t")
+    if n < 1.0 { return 0 }
+    bind keep = 0.0
+    bind i = 0.0
+    while i < n {
+        if st_lget("sq_t", i) <= t {
+            snd_blip(st_lget("sq_f", i), st_lget("sq_d", i), st_lget("sq_w", i), st_lget("sq_a", i))
+        } else {
+            bind keep = keep + 1.0
+        }
+        bind i = i + 1.0
+    }
+    if keep < n {
+        # rebuild with the notes still waiting
+        bind tt = list_new()
+        bind ff = list_new()
+        bind dd = list_new()
+        bind ww = list_new()
+        bind aa2 = list_new()
+        bind i = 0.0
+        while i < n {
+            if st_lget("sq_t", i) > t {
+                bind tt = list_push(tt, st_lget("sq_t", i))
+                bind ff = list_push(ff, st_lget("sq_f", i))
+                bind dd = list_push(dd, st_lget("sq_d", i))
+                bind ww = list_push(ww, st_lget("sq_w", i))
+                bind aa2 = list_push(aa2, st_lget("sq_a", i))
+            }
+            bind i = i + 1.0
+        }
+        clear_lists(["sq_t", "sq_f", "sq_d", "sq_w", "sq_a"])
+        bind i = 0
+        while i < len(tt) {
+            st_lpush("sq_t", list_get(tt, i))
+            st_lpush("sq_f", list_get(ff, i))
+            st_lpush("sq_d", list_get(dd, i))
+            st_lpush("sq_w", list_get(ww, i))
+            st_lpush("sq_a", list_get(aa2, i))
+            bind i = i + 1
+        }
+    }
+    return 0
+}
+
+fn sq_chime(delay, f, amp) {
+    sq_add(delay, f, 0.32, "sine", amp)
+    sq_add(delay, f * 1.5, 0.22, "sine", amp * 0.35)
+    return 0
+}
+
+# ---------- every frame ----------
+fn snd_update(t, dt) {
+    bind g = snd_gain()
+    audio_volume(0.8)
+    if st_get("os_win", 1.0) < 0.5 { snd_blip_update(t) }
+    sq_run(t)
+    bind tab = st_get("tab", 0.0)
+    # a page change: its signature, a rising two-note figure in its own register
+    if tab != st_get("snd_tab", 0.0 - 1.0) {
+        if st_get("snd_tab", 0.0 - 1.0) >= 0.0 {
+            bind base = penta(330.0, tab)
+            sq_chime(0.0, base, 0.05)
+            sq_chime(0.09, base * 1.5, 0.04)
+        }
+        st_set("snd_tab", tab)
+    }
+    bind thr = st_get("s_rxr", 0.0) + st_get("s_txr", 0.0)
+    bind lv = clampf(log10(1.0 + thr) / 8.0, 0.0, 1.0)
+    bind est = st_get("s_est", 0.0)
+
+    # ---- the drones (slots 0..4), each page tuning its own ----
+    bind d0f = 110.0
+    bind d0a = 0.0
+    bind d1f = 165.0
+    bind d1a = 0.0
+    bind d2f = 220.0
+    bind d2a = 0.0
+    bind d3f = 330.0
+    bind d3a = 0.0
+    if tab == 0.0 {
+        bind d0f = 110.0 + lv * 20.0
+        bind d0a = 0.012 + lv * 0.012
+        bind d1f = d0f * 1.5
+        bind d1a = 0.006 + lv * 0.01
+    }
+    if tab == 1.0 {
+        # the mean of the measured minimum pings: far away sounds low
+        bind n = st_llen("h_ip")
+        bind s = 0.0
+        bind c = 0.0
+        bind i = 0.0
+        while i < n {
+            bind ms = st_get("rm_" + st_lget("h_ip", i), 0.0 - 1.0)
+            if ms >= 0.0 {
+                bind s = s + ms
+                bind c = c + 1.0
+            }
+            bind i = i + 1.0
+        }
+        bind mean = 60.0
+        if c > 0.0 { bind mean = s / c }
+        bind d0f = 330.0 / pow(2.0, clampf(log10(1.0 + mean) - 0.8, 0.0, 2.2))
+        bind d0a = 0.016
+        bind d1f = d0f * 2.0
+        bind d1a = 0.005
+    }
+    if tab == 2.0 {
+        bind d0f = 82.4 + clampf(est, 0.0, 200.0) * 0.4
+        bind d0a = 0.014
+    }
+    if tab == 3.0 {
+        bind d0f = 55.0
+        bind d0a = 0.01
+        bind d1f = 880.0
+        bind d1a = 0.0
+    }
+    if tab == 4.0 {
+        bind hops = st_llen("tr_ip")
+        bind d0f = 220.0 / pow(2.0, clampf(hops / 10.0, 0.0, 2.0))
+        bind d0a = 0.014
+        bind d1f = d0f * 1.5
+        bind d1a = 0.006
+    }
+    if tab == 5.0 {
+        bind d0f = 440.0
+        bind d0a = 0.006
+        bind d1f = 659.25
+        bind d1a = 0.004
+    }
+    if tab == 6.0 {
+        bind d0f = 98.0
+        bind d0a = 0.012
+        bind d1f = 146.8
+        bind d1a = 0.006
+    }
+    if tab == 7.0 {
+        bind d0f = 70.0
+        bind d0a = 0.008 + lv * 0.01
+    }
+    if tab == 8.0 {
+        # the choir: up to four interfaces, each its own voice
+        bind ni = st_llen("i_name")
+        bind k = 0.0
+        while k < 4.0 {
+            bind f = penta(196.0, k * 2.0)
+            bind a = 0.0
+            if k < ni {
+                bind r = st_lget("i_rxr", k) + st_lget("i_txr", k)
+                bind lr = clampf(log10(1.0 + r) / 7.0, 0.0, 1.0)
+                bind f = f * (1.0 + lr * 0.5)
+                bind a = 0.004 + lr * 0.012
+            }
+            if k == 0.0 {
+                bind d0f = f
+                bind d0a = a
+            }
+            if k == 1.0 {
+                bind d1f = f
+                bind d1a = a
+            }
+            if k == 2.0 {
+                bind d2f = f
+                bind d2a = a
+            }
+            if k == 3.0 {
+                bind d3f = f
+                bind d3a = a
+            }
+            bind k = k + 1.0
+        }
+    }
+    snd_tone(0.0, d0f, d0a, 0.12, 0.012)
+    snd_tone(1.0, d1f, d1a, 0.17, 0.01)
+    snd_tone(2.0, d2f, d2a, 0.23, 0.008)
+    snd_tone(3.0, d3f, d3a, 0.29, 0.008)
+    # the air under everything: throughput
+    snd_tone(4.0, 380.0 + lv * 220.0, lv * 0.01, 2.4, 0.02)
+
+    if g <= 0.0 { return 0 }
+
+    # ---- OVERVIEW: tick-tock, faster with more live connections ----
+    bind rate = 0.6 + clampf(est, 0.0, 150.0) * 0.016
+    bind acc = st_get("acc_tick", 0.0) + dt * rate
+    if acc >= 1.0 {
+        bind acc = acc - floor(acc)
+        bind e = snd_on(0.0)
+        if st_get("tick_alt", 0.0) < 0.5 { tick(0.03 * e) } else { tock(0.026 * e) }
+        st_set("tick_alt", 1.0 - st_get("tick_alt", 0.0))
+    }
+    st_set("acc_tick", acc)
+
+    # ---- MAP: pops as traffic lands at home ----
+    if tab == 1.0 {
+        bind pr = clampf(log10(1.0 + thr) - 2.0, 0.0, 5.0) * 0.9
+        bind pacc = st_get("acc_pop", 0.0) + dt * pr
+        if pacc >= 1.0 {
+            bind pacc = pacc - floor(pacc)
+            pop(620.0 + 180.0 * sin(t * 1.3), 0.03)
+        }
+        st_set("acc_pop", pacc)
+    }
+
+    # ---- PING: a tick as the sonar arm passes twelve ----
+    if tab == 3.0 {
+        bind ph = st_get("sn_ph", 0.0) % 6.2831853
+        if ph < st_get("sn_prev", 0.0) { tick(0.02) }
+        st_set("sn_prev", ph)
+    }
+
+    # ---- PACKETS: rain ----
+    if tab == 7.0 {
+        bind pps = st_get("cap_pps", 0.0)
+        if pps <= 0.0 { bind pps = st_get("pr_tcp_in", 0.0) + st_get("pr_udp_in", 0.0) }
+        bind rr = clampf(log10(1.0 + pps) * 3.0, 0.0, 14.0)
+        bind racc = st_get("acc_rain", 0.0) + dt * rr
+        if racc >= 1.0 {
+            bind racc = racc - floor(racc)
+            bind f = 900.0 + 1400.0 * hash01(num_str(floor(t * 97.0)))
+            pop(f, 0.022)
+        }
+        st_set("acc_rain", racc)
+    }
+    return 0
+}
+
+# ---------- events from the data layer ----------
+fn ui_click() {
+    snd_blip(1320.0, 0.025, "sine", 0.05)
+    return 0
+}
+
+# a flow opened (kind 1) or closed (kind 0): the loom
+fn snd_event(kind) {
+    if st_get("t_now", 0.0) - st_get("ev_snd_at", 0.0) < 0.07 { return 0 }
+    st_set("ev_snd_at", st_get("t_now", 0.0))
+    bind e = snd_on(2.0)
+    if kind == 1 { tick(0.035 * e) } else { tock(0.028 * e) }
+    return 0
+}
+
+# a host appeared: a chime in its registry's register
+fn snd_newhost(rir) {
+    bind k = 0.0
+    if rir == "RIPE" { bind k = 2.0 }
+    if rir == "APNIC" { bind k = 4.0 }
+    if rir == "LACNIC" { bind k = 5.0 }
+    if rir == "AFRINIC" { bind k = 7.0 }
+    if rir == "LAN" { bind k = 9.0 }
+    bind e = snd_on(1.0)
+    sq_chime(hash01(rir + num_str(time_now())) * 0.15, penta(440.0, k), 0.04 * e)
+    return 0
+}
+
+# a reply: near is high, far is low (1760 Hz at 1 ms down to 220 at 400)
+fn snd_ping(ms) {
+    bind f = 1760.0 / pow(2.0, clampf(log10(1.0 + ms) * 1.2, 0.0, 3.0))
+    bind e = snd_on(3.0)
+    snd_blip(f, 0.11, "sine", 0.06 * e)
+    snd_blip(f * 2.0, 0.05, "sine", 0.015 * e)
+    return 0
+}
+
+fn snd_lost() {
+    bind e = snd_on(3.0)
+    snd_blip(98.0, 0.14, "tri", 0.07 * e)
+    return 0
+}
+
+# each new hop one step down a pentatonic scale
+fn snd_hop(n) {
+    bind e = snd_on(4.0)
+    chime(penta(1318.5, 0.0 - n), 0.05 * e)
+    return 0
+}
+
+# a job finished: a small resolving chord on its own page
+fn snd_done() {
+    bind e = snd_on(st_get("tab", 0.0))
+    sq_chime(0.0, 523.25, 0.04 * e)
+    sq_chime(0.08, 659.25, 0.035 * e)
+    sq_chime(0.16, 783.99, 0.035 * e)
+    return 0
+}
+
+# DNS answers: one chime each, staggered, the record type picks the note
+fn snd_records(types) {
+    bind e = snd_on(5.0)
+    bind i = 0
+    while i < len(types) {
+        bind ty = list_get(types, i)
+        bind k = 0.0
+        if ty == "AAAA" { bind k = 1.0 }
+        if ty == "CNAME" { bind k = 2.0 }
+        if ty == "MX" { bind k = 3.0 }
+        if ty == "NS" { bind k = 4.0 }
+        if ty == "TXT" { bind k = 5.0 }
+        if ty == "SOA" { bind k = 6.0 }
+        sq_chime(i * 0.07, penta(660.0, k), 0.035 * e)
+        bind i = i + 1
+    }
+    return 0
+}
+
+# WHOIS: a bell for each registry asked, lower down the chain
+fn snd_bell(k) {
+    bind e = snd_on(6.0)
+    bind f = penta(784.0, 0.0 - k * 2.0)
+    snd_blip(f, 0.5, "sine", 0.05 * e)
+    snd_blip(f * 2.76, 0.25, "sine", 0.012 * e)
+    snd_blip(f * 5.4, 0.12, "sine", 0.006 * e)
+    return 0
+}
+
+# captured packets: SYN a high tick, FIN or RST a low tock (PACKETS page only)
+fn snd_flags(syn, fin) {
+    if st_get("tab", 0.0) != 7.0 { return 0 }
+    if syn > 0.0 { tick(0.03) }
+    if fin > 0.0 { tock(0.025) }
+    return 0
+}
+
+fn snd_packets(pps) { return 0 }

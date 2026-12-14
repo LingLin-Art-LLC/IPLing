@@ -1,0 +1,4 @@
+# IPLing Wi-Fi blocklist: one SSID per line (case-insensitive).
+# Blocked networks are greyed out on the Wi-Fi tab and don't count toward
+# channel interference or the best-channel pick. Toggle with K in the app.
+# Use (hidden) for networks that don't broadcast a name.

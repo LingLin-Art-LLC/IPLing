@@ -1,0 +1,401 @@
+# ============================================================
+# charts.ling — IPLing's instruments, drawn in the Ling Design
+# System: outline plus crosshatch, seven semantic hues, density
+# as data. Every chart reads the pointer from the store (in_mx,
+# in_my, in_click) so it can answer hover and clicks.
+# ============================================================
+
+fn mx_() { return st_get("in_mx", 0.0 - 1.0) }
+fn my_() { return st_get("in_my", 0.0 - 1.0) }
+fn click_() { return st_get("in_click", 0.0) > 0.5 }
+
+# ---------- panel: a titled frame lighter than framebox ----------
+fn panelbox(x0, y0, w0, h0, title, key, aa) {
+    bind c = pcol(key)
+    bind x = snapx(x0)
+    bind y = snapx(y0)
+    bind w = snapx(w0)
+    bind h = snapx(h0)
+    px_outline(x, y, w, h, c, 0.55 * aa)
+    bind arm = ux(14.0)
+    thick(x, y, x + arm, y, c, aa)
+    thick(x, y, x, y + arm, c, aa)
+    thick(x + w - arm, y + h, x + w, y + h, c, aa)
+    thick(x + w, y + h - arm, x + w, y + h, c, aa)
+    if len(title) > 0 {
+        bind ts = 12.0
+        bind th = snapx(tsize(ts) + ux(6.0))
+        bind tw = snapx(word_w(title, ts) + ux(12.0))
+        bind tx = x + uxs(14.0)
+        bind ty = y - snapx(th * 0.5)
+        px_rect(tx, ty, tw, th, 0.0, 1.0)
+        px_outline(tx, ty, tw, th, c, 0.75 * aa)
+        word(title, tx + ux(6.0), ty + (th - tsize(ts)) * 0.5, ts, key, aa)
+    }
+    return 0
+}
+
+# ---------- line chart of a stored history, hatched beneath ----------
+# key2 / name2 optional second series (dashed outline, mirrored hatch)
+fn linechart(x, y, w, h, name, cols, vmax0, key, name2, key2, caption, fmtkind, aa) {
+    bind c = pcol(key)
+    bind cink = pcol("ink")
+    bind vmax = vmax0
+    if vmax <= 0.0 {
+        bind m1 = lmax(name, cols)
+        bind m2 = 0.0
+        if len(name2) > 0 { bind m2 = lmax(name2, cols) }
+        if m2 > m1 { bind m1 = m2 }
+        bind vmax = nice_ceil(m1 * 1.1)
+    }
+    px_outline(snapx(x), snapx(y), snapx(w), snapx(h), cink, 0.45 * aa)
+    # grid: quarters
+    bind g = 1.0
+    while g < 4.0 {
+        bind gy = snapx(y + h * g / 4.0)
+        bind gx = x + ux(2.0)
+        while gx < x + w - ux(2.0) {
+            px_line(gx, gy, gx + ux(2.0), gy, cink, 0.25 * aa)
+            bind gx = gx + ux(7.0)
+        }
+        bind g = g + 1.0
+    }
+    bind n = st_llen(name)
+    bind step = w / (cols - 1.0)
+    bind px0 = 0.0
+    bind py0 = 0.0
+    bind have = 0
+    bind i = 0.0
+    while i < cols {
+        bind idx = n - cols + i
+        if idx >= 0.0 {
+            bind v = clampf(st_lget(name, idx) / vmax, 0.0, 1.0)
+            bind qx = x + i * step
+            bind qy = y + h - v * (h - ux(3.0))
+            # hatch: a slanted stroke every column, density from the value
+            if v > 0.01 {
+                bind ha = 0.18 + v * 0.3
+                px_line(qx, y + h - 1.0, qx + ux(3.0), qy + ux(2.0), c, ha * aa)
+            }
+            if have == 1 {
+                px_line(px0, py0, qx, qy, c, aa)
+                px_line(px0, py0 + 1.0, qx, qy + 1.0, c, 0.5 * aa)
+            }
+            bind px0 = qx
+            bind py0 = qy
+            bind have = 1
+        }
+        bind i = i + 1.0
+    }
+    if have == 1 {
+        px_disc(px0, py0, ux(3.0), c, aa)
+    }
+    if len(name2) > 0 {
+        bind c2 = pcol(key2)
+        bind n2 = st_llen(name2)
+        bind have = 0
+        bind i = 0.0
+        while i < cols {
+            bind idx = n2 - cols + i
+            if idx >= 0.0 {
+                bind v = clampf(st_lget(name2, idx) / vmax, 0.0, 1.0)
+                bind qx = x + i * step
+                bind qy = y + h - v * (h - ux(3.0))
+                if v > 0.01 {
+                    px_line(qx + ux(1.5), y + h - 1.0, qx - ux(1.5), qy + ux(2.0), c2, (0.15 + v * 0.25) * aa)
+                }
+                if have == 1 {
+                    if (i % 2.0) == 0.0 { px_line(px0, py0, qx, qy, c2, aa) }
+                }
+                bind px0 = qx
+                bind py0 = qy
+                bind have = 1
+            }
+            bind i = i + 1.0
+        }
+        if have == 1 {
+            bind dp = mkngon(px0, py0, ux(4.0), 4.0, 0.0)
+            poly_outline(dp, c2, aa)
+        }
+    }
+    # axis label: the ceiling
+    bind lab = fmt_axis(vmax, fmtkind)
+    stextr(lab, x + w - ux(4.0), y + ux(4.0), 10.0, "ink", 0.7 * aa)
+    if len(caption) > 0 { stext(caption, x, y + h + ux(6.0), 11.0, key, 0.85 * aa) }
+    # hover readout
+    if hitrect(mx_(), my_(), x, y, w, h) == 1 {
+        bind hi = floor((mx_() - x) / step + 0.5)
+        bind idx = n - cols + hi
+        if idx >= 0.0 {
+            if idx < n {
+                bind hx = x + hi * step
+                px_line(hx, y, hx, y + h, pcol("mod"), 0.6 * aa)
+                bind txt = fmt_axis(st_lget(name, idx), fmtkind)
+                if len(name2) > 0 {
+                    bind idx2 = st_llen(name2) - cols + hi
+                    if idx2 >= 0.0 { bind txt = txt + " / " + fmt_axis(st_lget(name2, idx2), fmtkind) }
+                }
+                tooltip(hx + ux(8.0), y + ux(6.0), txt, "mod", aa)
+            }
+        }
+    }
+    return 0
+}
+
+fn fmt_axis(v, kind) {
+    if kind == "bytes" { return fmtrate(v) }
+    if kind == "ms" { return fmtms(v) }
+    if kind == "pps" { return fmtint(v) + "/S" }
+    return fmtint(v)
+}
+
+fn tooltip(x, y, txt, key, aa) {
+    bind w = stext_w(txt, 11.0) + ux(12.0)
+    bind h = tsize(11.0) + ux(8.0)
+    bind xx = x
+    if xx + w > get_width() - ux(16.0) { bind xx = x - w - ux(16.0) }
+    px_rect(snapx(xx), snapx(y), snapx(w), snapx(h), 0.0, 0.92)
+    px_outline(snapx(xx), snapx(y), snapx(w), snapx(h), pcol(key), 0.9 * aa)
+    stext(txt, xx + ux(6.0), y + ux(4.0), 11.0, key, aa)
+    return 0
+}
+
+# ---------- share ring: proportions as hatched annular sectors ----------
+# vals / keys are plain lists; labels drawn by the caller
+fn sharering(cx, cy, r0, r1, vals, keys, phase, aa) {
+    bind tot = 0.0
+    bind i = 0
+    while i < len(vals) {
+        bind tot = tot + list_get(vals, i)
+        bind i = i + 1
+    }
+    setcola(pcol("ink"), 0.4 * aa)
+    arcpx(cx, cy, r0, 0.0, 6.2831853)
+    arcpx(cx, cy, r1, 0.0, 6.2831853)
+    if tot <= 0.0 { return 0 }
+    bind p0 = phase
+    bind rm = (r0 + r1) * 0.5
+    bind i = 0
+    while i < len(vals) {
+        bind v = list_get(vals, i)
+        if v > 0.0 {
+            bind sw = v / tot * 6.2831853
+            bind key = list_get(keys, i)
+            bind c = pcol(key)
+            setcola(c, 0.95 * aa)
+            arc_clock(cx, cy, r1, p0, sw)
+            arc_clock(cx, cy, r1 - 1.0, p0, sw)
+            arc_clock(cx, cy, r0, p0, sw)
+            px_line(ckx(cx, r0, p0), cky(cy, r0, p0), ckx(cx, r1, p0), cky(cy, r1, p0), c, aa)
+            # radial slanted hatch, spacing by arc length
+            bind astep = ux(5.0) / rm
+            bind tilt = (r1 - r0) / rm * 0.6
+            bind s = p0 + astep * 0.5
+            while s < p0 + sw - astep * 0.3 {
+                px_line(ckx(cx, r0 + 2.0, s), cky(cy, r0 + 2.0, s), ckx(cx, r1 - 2.0, s + tilt), cky(cy, r1 - 2.0, s + tilt), c, 0.5 * aa)
+                bind s = s + astep
+            }
+            bind p0 = p0 + sw
+        }
+        bind i = i + 1
+    }
+    return 0
+}
+
+# ---------- horizontal bar with hatch fill ----------
+fn hbar(x, y, w, h, frac, key, aa) {
+    bind c = pcol(key)
+    px_outline(snapx(x), snapx(y), snapx(w), snapx(h), c, 0.45 * aa)
+    bind f = clampf(frac, 0.0, 1.0)
+    if f > 0.002 {
+        bind fw = snapx(w * f)
+        if fw < 2.0 { bind fw = 2.0 }
+        px_outline(snapx(x), snapx(y), fw, snapx(h), c, 0.9 * aa)
+        bind sp = ux(4.0)
+        if h > ux(6.0) {
+            px_hatch(snapx(x) + 1.0, snapx(y) + 1.0, fw - 2.0, snapx(h) - 2.0, c, 45.0, sp, 0.6 * aa)
+        } else {
+            px_rect(snapx(x), snapx(y), fw, snapx(h), c, 0.6 * aa)
+        }
+    }
+    return 0
+}
+
+# ---------- rate dial: log scale, counter-rotating rings, hand ----------
+fn ratedial(cx, cy, r, key, title, val, id, sub, t, dt, aa) {
+    bind lv = clampf(log10(1.0 + val) / 9.0, 0.0, 1.0)
+    bind shown = sm("dl_" + id, lv, dt, 5.0)
+    dialbezel(cx, cy, r, key, aa)
+    bind spin = st_get("motion", 1.0)
+    bind ph = st_get("dph_" + id, 0.0) + dt * spin * (0.15 + shown * 1.6)
+    st_set("dph_" + id, ph)
+    bind den = 1.0 + floor(shown * 3.99)
+    segring(cx, cy, r * 0.62, r * 0.72, 24.0, ph, key, den, 0.8 * aa)
+    segring(cx, cy, r * 0.5, r * 0.58, 16.0, 0.0 - ph * 0.7, key, den, 0.6 * aa)
+    # the value's sweep from twelve, crosshatched
+    bind sweep = shown * 6.2831853 * 0.999
+    if sweep > 0.02 {
+        bind c = pcol(key)
+        setcola(c, aa)
+        arc_clock(cx, cy, r * 0.79, 0.0, sweep)
+        arc_clock(cx, cy, r * 0.8, 0.0, sweep)
+    }
+    hand(cx, cy, r * 0.78, sweep, 7.0, key, aa)
+    stextc(title, cx, cy - r * 0.3, 12.0, key, aa)
+    stextc(fmtrate(val), cx, cy + r * 0.12, 13.0, key, aa)
+    if len(sub) > 0 { stextc(sub, cx, cy + r * 0.12 + tsize(15.0), 10.0, "ink", 0.8 * aa) }
+    return 0
+}
+
+# ---------- a count dial: value over a ceiling, plain rings ----------
+fn countdial(cx, cy, r, key, title, val, vmax, id, t, dt, aa) {
+    bind f = clampf(val / vmax, 0.0, 1.0)
+    bind shown = sm("dc_" + id, f, dt, 4.0)
+    bind c = pcol(key)
+    setcola(c, 0.8 * aa)
+    arcpx(cx, cy, r, 0.0, 6.2831853)
+    arcpx(cx, cy, r * 0.72, 0.0, 6.2831853)
+    bind sw = shown * 6.2831853 * 0.999
+    if sw > 0.01 {
+        hatch_sector(cx, cy, r * 0.74, r * 0.98, 0.0, sw, c, 45.0, ux(4.0), 0.5 * aa)
+        setcola(c, aa)
+        arc_clock(cx, cy, r * 0.98, 0.0, sw)
+    }
+    bind k = 0
+    while k < 40 {
+        bind phi = k * 0.15707963
+        bind tl = ux(3.0)
+        if k % 10 == 0 { bind tl = ux(7.0) }
+        px_line(ckx(cx, r * 0.72 - tl, phi), cky(cy, r * 0.72 - tl, phi), ckx(cx, r * 0.72, phi), cky(cy, r * 0.72, phi), c, 0.5 * aa)
+        bind k = k + 1
+    }
+    stextc(fmtint(val), cx, cy - tsize(9.0), 18.0, key, aa)
+    stextc(title, cx, cy + tsize(11.0), 10.0, "ink", 0.85 * aa)
+    return 0
+}
+
+# ---------- text input: the shared target field ----------
+# Click to focus; typing replaces the stored value through text_poll's
+# buffer (text_set seeds it on focus). Returns 1 when Enter is pressed.
+fn inputfield(x, y, w, skey, hint, key, aa) {
+    bind h = tsize(14.0) + ux(14.0)
+    if st_get("narrow", 0.0) > 0.5 { bind h = ux(72.0) }
+    bind focused = st_get("focus", "") == skey
+    bind hov = hitrect(mx_(), my_(), x, y, w, h)
+    bind c = pcol(key)
+    if focused {
+        outline_k(x, y, w, h, strokes(), c, aa)
+        px_hatch(snapx(x) + 2.0, snapx(y) + 2.0, snapx(w) - 4.0, snapx(h) - 4.0, c, 45.0, ux(9.0), 0.08 * aa)
+    } else {
+        if hov == 1 { px_outline(snapx(x), snapx(y), snapx(w), snapx(h), c, 0.8 * aa) } else { px_outline(snapx(x), snapx(y), snapx(w), snapx(h), pcol("ink"), 0.6 * aa) }
+    }
+    if click_() {
+        if hov == 1 {
+            if focused == false {
+                st_set("focus", skey)
+                text_set(st_get(skey, ""))
+                ui_click()
+            }
+        } else {
+            if focused { st_set("focus", "") }
+        }
+    }
+    bind entered = 0
+    if focused {
+        bind v = text_poll()
+        bind v = str_replace(v, chr(10), "")
+        bind v = str_replace(v, chr(13), "")
+        bind v = str_replace(v, chr(9), "")
+        if len(v) > 120 { bind v = str_slice(v, 0, 120) }
+        st_set(skey, v)
+        if key_pressed("enter") {
+            bind entered = 1
+            st_set("focus", "")
+        }
+    }
+    bind txt = st_get(skey, "")
+    bind ty = y + (h - tsize(14.0)) * 0.5
+    if len(txt) < 1 {
+        if focused == false { etext(hint, x + ux(10.0), ty, 13.0, "ink", 0.5 * aa) }
+    } else {
+        etext(txt, x + ux(10.0), ty, 14.0, key, aa)
+    }
+    if focused {
+        # caret, blinking
+        if (floor(time_now() * 2.0) % 2.0) == 0.0 {
+            bind cx = x + ux(12.0) + etext_w(txt, 14.0)
+            thick(cx, y + ux(5.0), cx, y + h - ux(5.0), c, aa)
+        }
+    }
+    return entered
+}
+
+# ---------- a button; returns 1 when clicked ----------
+fn button(x, y, label, key, aa) {
+    bind w = stext_w(label, 12.0) + ux(24.0)
+    bind h = tsize(12.0) + ux(14.0)
+    if st_get("narrow", 0.0) > 0.5 { bind h = ux(68.0) }
+    bind hov = hitrect(mx_(), my_(), x, y, w, h)
+    bind c = pcol(key)
+    if hov == 1 {
+        outline_k(x, y, w, h, strokes(), c, aa)
+        px_hatch(snapx(x) + 2.0, snapx(y) + 2.0, snapx(w) - 4.0, snapx(h) - 4.0, c, 45.0, ux(5.0), 0.25 * aa)
+        stext(label, x + ux(12.0), y + (h - tsize(12.0)) * 0.5, 12.0, key, aa)
+    } else {
+        px_outline(snapx(x), snapx(y), snapx(w), snapx(h), c, 0.7 * aa)
+        stext(label, x + ux(12.0), y + (h - tsize(12.0)) * 0.5, 12.0, key, 0.85 * aa)
+    }
+    if click_() {
+        if hov == 1 {
+            ui_click()
+            return 1
+        }
+    }
+    return 0
+}
+
+fn button_w(label) { return stext_w(label, 12.0) + ux(24.0) }
+
+# ---------- key: value row ----------
+fn kv(x, y, label, value, key, aa) {
+    stext(label, x, y, 12.0, "ink", 0.7 * aa)
+    bind vx = x + tsize(96.0)
+    bind lw = stext_w(label, 12.0) + ux(12.0)
+    if lw > tsize(96.0) { bind vx = x + lw }
+    stext(value, vx, y, 12.0, key, 0.95 * aa)
+    return 0
+}
+
+# ---------- a small status lamp ----------
+fn lamp(x, y, on, key, aa) {
+    bind r = ux(5.0)
+    bind c = pcol(key)
+    if on {
+        node(key, x, y, r, 4.0, aa)
+    } else {
+        setcola(pcol("ink"), 0.6 * aa)
+        arcpx(x, y, r, 0.0, 6.2831853)
+    }
+    return 0
+}
+
+# ---------- scrolled list window: returns the first row to draw ----------
+fn scroll_rows(skey, total, visible, x, y, w, h) {
+    bind s = st_get(skey, 0.0)
+    if hitrect(mx_(), my_(), x, y, w, h) == 1 {
+        bind wheel = st_get("in_wheel", 0.0)
+        if wheel != 0.0 { bind s = s - wheel * 3.0 }
+    }
+    bind maxs = total - visible
+    if maxs < 0.0 { bind maxs = 0.0 }
+    bind s = clampf(floor(s), 0.0, maxs)
+    st_set(skey, s)
+    # a thin scroll thumb
+    if total > visible {
+        bind th = h * visible / total
+        bind ty = y + (h - th) * s / maxs
+        px_line(x + w - ux(3.0), y, x + w - ux(3.0), y + h, pcol("ink"), 0.25 * st_get("aa", 1.0))
+        px_rect(snapx(x + w - ux(5.0)), snapx(ty), uxs(4.0), snapx(th), pcol("ink"), 0.6 * st_get("aa", 1.0))
+    }
+    return s
+}

@@ -1,0 +1,954 @@
+# ============================================================
+# netdata.ling — everything IPLing knows, and where it comes from.
+#
+# Windows: collector.ps1 rewrites netcache/net.txt every ~1.5 s
+# (interfaces, TCP connections, listeners, RTTs, neighbours, protocol
+# counters). The tool tabs start one-shot or long-running jobs:
+# ping.ps1, trace.ps1, dns.ps1, whois.ps1, and capture.ps1 for the
+# packet inspector (raw socket, needs an administrator: started
+# through a UAC prompt only when you press START CAPTURE).
+#
+# LingOS: the kernel's network monitor (drivers/netmon.rs) answers in
+# the same line formats: os_net_snapshot() is net.txt, os_net_job()
+# runs ping / trace / dns / whois (os_net_job_text, _done, _stop) and
+# os_net_capture() + os_net_capture_text() is pkt.txt. Only for a
+# signed-in, unlocked session; an older kernel without them leaves the
+# settings + byte counters (os_net_get, os_info) and the path test.
+#
+# Store layout (st_l* lists, rebuilt on every refresh):
+#   conn:  c_rip c_rport c_lip c_lport c_state c_pid c_proc
+#   hosts: h_ip h_n h_est h_proc h_ports h_rir
+#   ifaces: i_name i_desc i_mac i_link i_ip i_pl i_gw i_dns i_rxr i_txr
+#   listeners: l_proto l_ip l_port l_pid l_proc
+#   neighbours: n_ip n_mac n_state n_if
+#   events: ev_t ev_k ev_s        histories: hx_<name>
+# ============================================================
+
+fn os_win() { return st_get("os_win", 1.0) > 0.5 }
+
+# Windows, or a LingOS kernel whose network monitor answers: the full tabs
+fn net_full() { return os_win() || st_get("os_full", 0.0) > 0.5 }
+
+fn net_dir() { return st_get("app_dir", ".") }
+
+fn ps_args(script, extra) {
+    bind a = list_new()
+    bind a = list_push(a, "-NoProfile")
+    bind a = list_push(a, "-ExecutionPolicy")
+    bind a = list_push(a, "Bypass")
+    bind a = list_push(a, "-File")
+    bind a = list_push(a, net_dir() + "/" + script)
+    bind i = 0
+    while i < len(extra) {
+        bind a = list_push(a, list_get(extra, i))
+        bind i = i + 1
+    }
+    return a
+}
+
+fn net_start() {
+    # tm_sys_os answers on a desktop host and returns nothing on LingOS
+    bind osn = tm_sys_os()
+    if num_str(osn) == "()" {
+        st_set("os_win", 0.0)
+        st_set("os_name", "LINGOS")
+        st_set("app_dir", ".")
+        lingos_refresh(0.0)
+        return 0
+    }
+    st_set("os_win", 1.0)
+    st_set("os_name", str_upper(osn))
+    st_set("app_dir", absolute_path("."))
+    if osn == "windows" {
+        write_file("app.beat", num_str(time_now()))
+        bind ex = list_new()
+        bind ex = list_push(ex, "-Dir")
+        bind ex = list_push(ex, net_dir())
+        bind id = proc_start("powershell", ps_args("collector.ps1", ex), "netcache/collector.log")
+        st_set("collector_id", id)
+    }
+    return 0
+}
+
+fn net_stop() {
+    bind id = st_get("collector_id", 0.0 - 1.0)
+    if id >= 0.0 { proc_kill(id) }
+    job_kill("ping")
+    job_kill("trace")
+    job_kill("dns")
+    job_kill("whois")
+    if st_get("cap_on", 0.0) > 0.5 {
+        if os_win() { write_file("netcache/cap.stop", "1") } else { os_net_capture(0) }
+    }
+    return 0
+}
+
+# ---------- the live feed ----------
+fn net_poll(t) {
+    if os_win() == false {
+        lingos_refresh(t)
+        return 0
+    }
+    if t - st_get("np_at", 0.0 - 9.0) < 0.5 { return 0 }
+    st_set("np_at", t)
+    if file_exists("netcache/net.txt") == false { return 0 }
+    bind raw = read_file("netcache/net.txt")
+    if len(raw) < 10 { return 0 }
+    bind lines = text_lines(raw)
+    bind n = len(lines)
+    # the stamp on the last record says whether this is a new sample
+    bind stamp = 0.0
+    bind k = n - 1
+    while k >= 0 {
+        bind ln = list_get(lines, k)
+        if begins(ln, "end|") == 1 {
+            bind stamp = to_number(str_slice(ln, 4, len(ln) - 4))
+            bind k = 0 - 1
+        }
+        bind k = k - 1
+    }
+    if stamp <= st_get("np_stamp", 0.0) { return 0 }
+    bind dts = (stamp - st_get("np_stamp", 0.0)) / 1000.0
+    if st_get("np_stamp", 0.0) <= 0.0 { bind dts = 0.0 }
+    st_set("np_stamp", stamp)
+    parse_net(lines, dts, t)
+    return 0
+}
+
+fn clear_lists(names) {
+    bind i = 0
+    while i < len(names) {
+        st_lclear(list_get(names, i))
+        bind i = i + 1
+    }
+    return 0
+}
+
+fn parse_net(lines, dts, t) {
+    bind gen = st_get("np_gen", 0.0) + 1.0
+    st_set("np_gen", gen)
+    clear_lists(["c_rip", "c_rport", "c_lip", "c_lport", "c_state", "c_pid", "c_proc"])
+    clear_lists(["h_ip", "h_n", "h_est", "h_proc", "h_ports", "h_rir"])
+    clear_lists(["i_name", "i_desc", "i_mac", "i_link", "i_ip", "i_pl", "i_gw", "i_dns", "i_rxr", "i_txr", "i_rx", "i_tx"])
+    clear_lists(["l_proto", "l_ip", "l_port", "l_pid", "l_proc"])
+    clear_lists(["n_ip", "n_mac", "n_state", "n_if"])
+    clear_lists(["ck_now"])
+    bind sc_est = 0.0
+    bind sc_tw = 0.0
+    bind sc_cw = 0.0
+    bind sc_syn = 0.0
+    bind sc_oth = 0.0
+    bind nh = 0.0
+    bind i = 0
+    bind n = len(lines)
+    while i < n {
+        bind p = str_split(list_get(lines, i), "|")
+        bind kind = field(p, 0)
+        if kind == "tcp" {
+            bind rip = field(p, 3)
+            bind state = field(p, 5)
+            st_lpush("c_lip", field(p, 1))
+            st_lpush("c_lport", field(p, 2))
+            st_lpush("c_rip", rip)
+            st_lpush("c_rport", field(p, 4))
+            st_lpush("c_state", state)
+            st_lpush("c_pid", field(p, 6))
+            bind pn = field(p, 7)
+            if len(pn) < 1 { bind pn = "PID " + field(p, 6) }
+            st_lpush("c_proc", pn)
+            if state == "Established" { bind sc_est = sc_est + 1.0 }
+            if state == "TimeWait" { bind sc_tw = sc_tw + 1.0 }
+            if state == "CloseWait" { bind sc_cw = sc_cw + 1.0 }
+            if state == "SynSent" { bind sc_syn = sc_syn + 1.0 }
+            if state != "Established" {
+                if state != "TimeWait" {
+                    if state != "CloseWait" {
+                        if state != "SynSent" { bind sc_oth = sc_oth + 1.0 }
+                    }
+                }
+            }
+            # flow events: a connection key not seen in the last sample opened
+            bind ck = rip + ":" + field(p, 4) + "/" + field(p, 2)
+            st_lpush("ck_now", ck)
+            if st_get("ck_" + ck, 0.0) < gen - 1.0 {
+                if gen > 2.0 {
+                    if state == "Established" {
+                        ev_add(t, "open", pn + " -> " + rip + ":" + field(p, 4) + " " + port_name(field(p, 4)))
+                    }
+                }
+            }
+            st_set("ck_" + ck, gen)
+            # hosts: one per remote address
+            bind hk = "hi_" + rip
+            bind hv = st_get(hk, 0.0)
+            if floor(hv / 100000.0) == gen {
+                bind hi = hv % 100000.0
+                st_lset("h_n", hi, st_lget("h_n", hi) + 1.0)
+                if state == "Established" { st_lset("h_est", hi, st_lget("h_est", hi) + 1.0) }
+                bind ports = st_lget("h_ports", hi)
+                if has(" " + ports + " ", " " + field(p, 4) + " ") == 0 {
+                    if len(ports) < 24 { st_lset("h_ports", hi, ports + " " + field(p, 4)) }
+                }
+            } else {
+                st_set(hk, gen * 100000.0 + nh)
+                st_lpush("h_ip", rip)
+                st_lpush("h_n", 1.0)
+                if state == "Established" { st_lpush("h_est", 1.0) } else { st_lpush("h_est", 0.0) }
+                st_lpush("h_proc", pn)
+                st_lpush("h_ports", field(p, 4))
+                st_lpush("h_rir", rir_of(rip))
+                if st_get("hf_" + rip, 0.0) <= 0.0 {
+                    if gen <= 2.0 {
+                        st_set("hf_" + rip, t - 100.0)
+                    } else {
+                        st_set("hf_" + rip, t)
+                        snd_newhost(rir_of(rip))
+                    }
+                }
+                bind nh = nh + 1.0
+            }
+        }
+        if kind == "if" {
+            bind nm = field(p, 1)
+            bind rx = fieldn(p, 6)
+            bind tx = fieldn(p, 7)
+            bind rxr = 0.0
+            bind txr = 0.0
+            if dts > 0.2 {
+                bind prx = st_get("ifrx_" + nm, rx)
+                bind ptx = st_get("iftx_" + nm, tx)
+                bind rxr = clampf((rx - prx) / dts, 0.0, 100000000000.0)
+                bind txr = clampf((tx - ptx) / dts, 0.0, 100000000000.0)
+            }
+            st_set("ifrx_" + nm, rx)
+            st_set("iftx_" + nm, tx)
+            st_lpush("i_name", nm)
+            st_lpush("i_desc", field(p, 2))
+            st_lpush("i_mac", field(p, 4))
+            st_lpush("i_link", field(p, 5))
+            st_lpush("i_rx", rx)
+            st_lpush("i_tx", tx)
+            st_lpush("i_ip", field(p, 8))
+            st_lpush("i_pl", field(p, 9))
+            st_lpush("i_gw", field(p, 10))
+            st_lpush("i_dns", field(p, 11))
+            st_lpush("i_rxr", rxr)
+            st_lpush("i_txr", txr)
+            lpush_cap("hx_irx_" + nm, rxr, 120.0)
+            lpush_cap("hx_itx_" + nm, txr, 120.0)
+        }
+        if kind == "lis" {
+            st_lpush("l_proto", field(p, 1))
+            st_lpush("l_ip", field(p, 2))
+            st_lpush("l_port", field(p, 3))
+            st_lpush("l_pid", field(p, 4))
+            st_lpush("l_proc", field(p, 5))
+        }
+        if kind == "rtt" {
+            bind ip = field(p, 1)
+            st_set("rt_" + ip, fieldn(p, 2))
+            st_set("rm_" + ip, fieldn(p, 3))
+            st_set("rs_" + ip, fieldn(p, 4))
+            st_set("ro_" + ip, fieldn(p, 5))
+            st_set("rh_" + ip, fieldn(p, 6))
+        }
+        if kind == "nb" {
+            st_lpush("n_ip", field(p, 1))
+            st_lpush("n_mac", field(p, 2))
+            st_lpush("n_state", field(p, 3))
+            st_lpush("n_if", field(p, 4))
+        }
+        if kind == "tot" {
+            bind rx = fieldn(p, 1)
+            bind tx = fieldn(p, 2)
+            if dts > 0.2 {
+                bind rxr = clampf((rx - st_get("s_rx", rx)) / dts, 0.0, 100000000000.0)
+                bind txr = clampf((tx - st_get("s_tx", tx)) / dts, 0.0, 100000000000.0)
+                st_set("s_rxr", rxr)
+                st_set("s_txr", txr)
+                lpush_cap("hx_rx", rxr, 240.0)
+                lpush_cap("hx_tx", txr, 240.0)
+            }
+            st_set("s_rx", rx)
+            st_set("s_tx", tx)
+            st_set("s_tcp", fieldn(p, 3))
+            st_set("s_udp", fieldn(p, 4))
+            st_set("s_listen", fieldn(p, 5))
+            st_set("s_est", fieldn(p, 6))
+            lpush_cap("hx_est", fieldn(p, 6), 240.0)
+        }
+        if kind == "proto" {
+            proto_rates(p, dts)
+        }
+        bind i = i + 1
+    }
+    st_set("s_hosts", nh)
+    st_set("sc_est", sc_est)
+    st_set("sc_tw", sc_tw)
+    st_set("sc_cw", sc_cw)
+    st_set("sc_syn", sc_syn)
+    st_set("sc_oth", sc_oth)
+    # closed flows: keys in the last sample that are gone now
+    bind m = st_llen("ck_prev")
+    bind j = 0.0
+    bind closed = 0.0
+    while j < m {
+        bind ck = st_lget("ck_prev", j)
+        if st_get("ck_" + ck, 0.0) < gen {
+            bind closed = closed + 1.0
+            if closed <= 6.0 { ev_add(t, "close", ck) }
+        }
+        bind j = j + 1.0
+    }
+    st_lclear("ck_prev")
+    bind m = st_llen("ck_now")
+    bind j = 0.0
+    while j < m {
+        st_lpush("ck_prev", st_lget("ck_now", j))
+        bind j = j + 1.0
+    }
+    st_set("s_fresh", t)
+    return 0
+}
+
+# segment / datagram counters since boot -> per-second rates and histories
+fn proto_rates(p, dts) {
+    bind names = ["tcp_in", "tcp_out", "tcp_rtx", "tcp_fail", "tcp_rst", "udp_in", "udp_out", "udp_noport", "udp_err", "icmp_in", "icmp_out"]
+    bind i = 0
+    while i < 11 {
+        bind nm = list_get(names, i)
+        bind v = fieldn(p, i + 1)
+        if dts > 0.2 {
+            bind r = clampf((v - st_get("pc_" + nm, v)) / dts, 0.0, 1000000000.0)
+            st_set("pr_" + nm, r)
+            lpush_cap("hx_" + nm, r, 240.0)
+        }
+        st_set("pc_" + nm, v)
+        bind i = i + 1
+    }
+    return 0
+}
+
+fn ev_add(t, kind, text) {
+    lpush_cap("ev_t", t, 160.0)
+    lpush_cap("ev_k", kind, 160.0)
+    lpush_cap("ev_s", text, 160.0)
+    if kind == "open" { snd_event(1) }
+    if kind == "close" { snd_event(0) }
+    return 0
+}
+
+# ---------- LingOS: what the kernel tells apps ----------
+fn lingos_refresh(t) {
+    if t - st_get("np_at", 0.0 - 9.0) < 1.0 { return 0 }
+    bind dts = t - st_get("np_at", t)
+    st_set("np_at", t)
+    # the network monitor: collector-format lines, parsed as on Windows
+    bind raw = os_net_snapshot()
+    if len(num_str(raw)) > 10 {
+        if begins(raw, "if|") == 1 {
+            st_set("os_full", 1.0)
+            if st_get("np_stamp", 0.0) <= 0.0 { bind dts = 0.0 }
+            st_set("np_stamp", t + 1.0)
+            parse_net(text_lines(raw), dts, t)
+            return 0
+        }
+    }
+    st_set("os_full", 0.0)
+    clear_lists(["i_name", "i_desc", "i_mac", "i_link", "i_ip", "i_pl", "i_gw", "i_dns", "i_rxr", "i_txr", "i_rx", "i_tx"])
+    # "mode\tip\tmask\tgateway\tdns"
+    bind cfg = str_split(os_net_get(), chr(9))
+    bind rx = to_number(os_info("net_rx"))
+    bind tx = to_number(os_info("net_tx"))
+    bind rxr = 0.0
+    bind txr = 0.0
+    if dts > 0.2 {
+        if st_get("s_rx", 0.0 - 1.0) >= 0.0 {
+            bind rxr = clampf((rx - st_get("s_rx", rx)) / dts, 0.0, 10000000000.0)
+            bind txr = clampf((tx - st_get("s_tx", tx)) / dts, 0.0, 10000000000.0)
+        }
+    }
+    st_set("s_rx", rx)
+    st_set("s_tx", tx)
+    st_set("s_rxr", rxr)
+    st_set("s_txr", txr)
+    lpush_cap("hx_rx", rxr, 240.0)
+    lpush_cap("hx_tx", txr, 240.0)
+    lpush_cap("hx_irx_net0", rxr, 120.0)
+    lpush_cap("hx_itx_net0", txr, 120.0)
+    st_lpush("i_name", "net0")
+    st_lpush("i_desc", "LINGOS NETSTACK . " + str_upper(field(cfg, 0)))
+    st_lpush("i_mac", "")
+    st_lpush("i_link", os_platform())
+    st_lpush("i_rx", rx)
+    st_lpush("i_tx", tx)
+    st_lpush("i_ip", field(cfg, 1))
+    st_lpush("i_pl", mask_len(field(cfg, 2)))
+    st_lpush("i_gw", field(cfg, 3))
+    st_lpush("i_dns", field(cfg, 4))
+    st_lpush("i_rxr", rxr)
+    st_lpush("i_txr", txr)
+    st_set("s_fresh", t)
+    return 0
+}
+
+fn mask_len(m) {
+    bind p = str_split(m, ".")
+    bind bits = 0.0
+    bind i = 0
+    while i < len(p) {
+        bind v = to_number(list_get(p, i))
+        while v > 0.0 {
+            if v % 2.0 == 1.0 { bind bits = bits + 1.0 }
+            bind v = floor(v / 2.0)
+        }
+        bind i = i + 1
+    }
+    return num_str(bits)
+}
+
+# ---------- jobs: the tool tabs' background work ----------
+fn job_running(name) {
+    bind id = st_get("j_" + name + "_id", 0.0 - 1.0)
+    if id < 0.0 { return false }
+    if os_win() == false { return os_net_job_done(id) == false }
+    bind r = proc_poll(id)
+    if r == 0.0 - 2.0 { return true }
+    return false
+}
+
+fn job_kill(name) {
+    bind id = st_get("j_" + name + "_id", 0.0 - 1.0)
+    if id >= 0.0 {
+        if os_win() { proc_kill(id) } else { os_net_job_stop(id) }
+    }
+    st_set("j_" + name + "_id", 0.0 - 1.0)
+    return 0
+}
+
+# LingOS: the kernel runs the job; "" when it started, else why not
+fn os_job_start(name, target, server) {
+    job_kill(name)
+    bind r = os_net_job(name, target, server)
+    if begins(num_str(r), "!") == 1 { return str_slice(r, 1, len(r) - 1) }
+    st_set("j_" + name + "_id", to_number(r))
+    st_set("j_" + name + "_t0", time_now())
+    st_set("j_" + name + "_read", 0.0)
+    return ""
+}
+
+# start script with args; its output file is netcache/<name>.txt
+fn job_start(name, script, extra) {
+    job_kill(name)
+    bind out = "netcache/" + name + ".txt"
+    write_file(out, "")
+    bind a = list_new()
+    bind i = 0
+    while i < len(extra) {
+        bind a = list_push(a, list_get(extra, i))
+        bind i = i + 1
+    }
+    bind a = list_push(a, "-Out")
+    bind a = list_push(a, net_dir() + "/" + out)
+    bind id = proc_start("powershell", ps_args(script, a), "netcache/" + name + ".log")
+    st_set("j_" + name + "_id", id)
+    st_set("j_" + name + "_t0", time_now())
+    st_set("j_" + name + "_read", 0.0)
+    return 0
+}
+
+fn job_text(name) {
+    if os_win() == false {
+        bind id = st_get("j_" + name + "_id", 0.0 - 1.0)
+        if id < 0.0 { return "" }
+        return os_net_job_text(id)
+    }
+    bind f = "netcache/" + name + ".txt"
+    if file_exists(f) == false { return "" }
+    return read_file(f)
+}
+
+# ---------- PING ----------
+fn ping_begin(target) {
+    st_set("pg_target", target)
+    st_set("pg_dst", "")
+    st_set("pg_err", "")
+    st_set("pg_n", 0.0)
+    st_set("pg_ok", 0.0)
+    st_set("pg_lost", 0.0)
+    st_set("pg_min", 0.0 - 1.0)
+    st_set("pg_max", 0.0 - 1.0)
+    st_set("pg_sum", 0.0)
+    st_set("pg_jit", 0.0)
+    st_set("pg_last", 0.0 - 1.0)
+    st_set("pg_ttl", 0.0)
+    st_set("pg_lines", 0.0)
+    st_lclear("pg_rtt")
+    bind i = 0
+    while i < 12 {
+        st_set("pg_b" + num_str(i), 0.0)
+        bind i = i + 1
+    }
+    if os_win() == false {
+        bind e = os_job_start("ping", target, "")
+        if len(e) > 0 { st_set("pg_err", str_upper(e)) }
+        return 0
+    }
+    bind ex = list_new()
+    bind ex = list_push(ex, "-Target")
+    bind ex = list_push(ex, target)
+    bind ex = list_push(ex, "-Dir")
+    bind ex = list_push(ex, net_dir())
+    job_start("ping", "ping.ps1", ex)
+    return 0
+}
+
+fn ping_bucket(ms) {
+    # 12 log buckets from 1 ms to ~1000 ms
+    if ms < 1.0 { return 0 }
+    bind b = floor(log10(ms) * 4.0)
+    if b > 11.0 { bind b = 11.0 }
+    return b
+}
+
+fn ping_poll(t) {
+    if t - st_get("pg_at", 0.0) < 0.25 { return 0 }
+    st_set("pg_at", t)
+    if st_get("j_ping_id", 0.0 - 1.0) < 0.0 { return 0 }
+    bind raw = job_text("ping")
+    if len(raw) < 3 { return 0 }
+    bind lines = text_lines(raw)
+    bind n = len(lines)
+    bind i = st_get("pg_lines", 0.0)
+    while i < n {
+        bind ln = list_get(lines, i)
+        bind p = str_split(ln, "|")
+        bind k = field(p, 0)
+        if k == "dst" { st_set("pg_dst", field(p, 2)) }
+        if k == "err" { st_set("pg_err", str_upper(field(p, 1))) }
+        if k == "p" {
+            if len(p) >= 7 {
+                st_set("pg_n", st_get("pg_n", 0.0) + 1.0)
+                bind ms = fieldn(p, 3)
+                if field(p, 2) == "Success" {
+                    st_set("pg_ok", st_get("pg_ok", 0.0) + 1.0)
+                    if st_get("pg_last", 0.0 - 1.0) >= 0.0 {
+                        bind d = abs(ms - st_get("pg_last", 0.0))
+                        st_set("pg_jit", st_get("pg_jit", 0.0) + (d - st_get("pg_jit", 0.0)) / 16.0)
+                    }
+                    st_set("pg_last", ms)
+                    st_set("pg_sum", st_get("pg_sum", 0.0) + ms)
+                    if st_get("pg_min", 0.0 - 1.0) < 0.0 || ms < st_get("pg_min", 0.0) { st_set("pg_min", ms) }
+                    if ms > st_get("pg_max", 0.0 - 1.0) { st_set("pg_max", ms) }
+                    st_set("pg_ttl", fieldn(p, 4))
+                    bind bk = "pg_b" + num_str(ping_bucket(ms))
+                    st_set(bk, st_get(bk, 0.0) + 1.0)
+                    lpush_cap("pg_rtt", ms, 600.0)
+                    snd_ping(ms)
+                } else {
+                    st_set("pg_lost", st_get("pg_lost", 0.0) + 1.0)
+                    st_set("pg_last", 0.0 - 1.0)
+                    lpush_cap("pg_rtt", 0.0 - 1.0, 600.0)
+                    snd_lost()
+                }
+            }
+        }
+        bind i = i + 1
+    }
+    # the last line may still be being written: read it again next time
+    if n > 0 {
+        if len(list_get(lines, n - 1)) < 2 { bind n = n - 1 }
+    }
+    st_set("pg_lines", n)
+    return 0
+}
+
+# ---------- TRACE ----------
+fn trace_begin(target) {
+    st_set("tr_target", target)
+    st_set("tr_dst", "")
+    st_set("tr_err", "")
+    st_set("tr_done", 0.0)
+    st_set("tr_reached", 0.0)
+    st_set("tr_hops", 0.0)
+    clear_lists(["tr_ip", "tr_r1", "tr_r2", "tr_r3", "tr_name"])
+    st_set("tr_t0", time_now())
+    if os_win() == false {
+        bind e = os_job_start("trace", target, "")
+        if len(e) > 0 {
+            st_set("tr_err", str_upper(e))
+            st_set("tr_done", 1.0)
+        }
+        return 0
+    }
+    bind ex = list_new()
+    bind ex = list_push(ex, "-Target")
+    bind ex = list_push(ex, target)
+    job_start("trace", "trace.ps1", ex)
+    return 0
+}
+
+fn trace_poll(t) {
+    if t - st_get("tr_at", 0.0) < 0.3 { return 0 }
+    st_set("tr_at", t)
+    if st_get("j_trace_id", 0.0 - 1.0) < 0.0 { return 0 }
+    if st_get("tr_done", 0.0) > 0.5 { return 0 }
+    bind raw = job_text("trace")
+    bind lines = text_lines(raw)
+    bind n = len(lines)
+    clear_lists(["tr_ip", "tr_r1", "tr_r2", "tr_r3", "tr_name"])
+    bind i = 0
+    while i < n {
+        bind p = str_split(list_get(lines, i), "|")
+        bind k = field(p, 0)
+        if k == "dst" { st_set("tr_dst", field(p, 2)) }
+        if k == "err" {
+            st_set("tr_err", str_upper(field(p, 1)))
+            st_set("tr_done", 1.0)
+        }
+        if k == "hop" {
+            if len(p) >= 7 {
+                st_lpush("tr_ip", field(p, 2))
+                st_lpush("tr_r1", fieldn(p, 3))
+                st_lpush("tr_r2", fieldn(p, 4))
+                st_lpush("tr_r3", fieldn(p, 5))
+                st_lpush("tr_name", field(p, 6))
+            }
+        }
+        if k == "done" {
+            st_set("tr_done", 1.0)
+            st_set("tr_reached", fieldn(p, 2))
+            snd_done()
+        }
+        bind i = i + 1
+    }
+    bind hops = st_llen("tr_ip")
+    if hops > st_get("tr_hops", 0.0) { snd_hop(hops) }
+    st_set("tr_hops", hops)
+    if job_running("trace") == false {
+        if st_get("tr_done", 0.0) < 0.5 {
+            if time_now() - st_get("j_trace_t0", 0.0) > 3.0 { st_set("tr_done", 1.0) }
+        }
+    }
+    return 0
+}
+
+# ---------- DNS ----------
+fn dns_begin(target, server) {
+    st_set("dn_target", target)
+    st_set("dn_server", "")
+    st_set("dn_done", 0.0)
+    st_set("dn_err", "")
+    st_set("dn_heard", 0.0)
+    clear_lists(["dn_type", "dn_owner", "dn_data", "dn_ttl", "dt_type", "dt_ms", "dt_status"])
+    if os_win() == false {
+        bind srv = server
+        if len(srv) < 1 { bind srv = field(str_split(os_net_get(), chr(9)), 4) }
+        st_set("dn_server", srv)
+        bind e = os_job_start("dns", target, server)
+        if len(e) > 0 {
+            st_set("dn_err", str_upper(e))
+            st_set("dn_done", 1.0)
+        }
+        return 0
+    }
+    bind ex = list_new()
+    bind ex = list_push(ex, "-Name")
+    bind ex = list_push(ex, target)
+    if len(server) > 0 {
+        bind ex = list_push(ex, "-Server")
+        bind ex = list_push(ex, server)
+    }
+    job_start("dns", "dns.ps1", ex)
+    return 0
+}
+
+fn dns_poll(t) {
+    if t - st_get("dn_at", 0.0) < 0.3 { return 0 }
+    st_set("dn_at", t)
+    if st_get("j_dns_id", 0.0 - 1.0) < 0.0 { return 0 }
+    if st_get("dn_done", 0.0) > 0.5 { return 0 }
+    bind lines = text_lines(job_text("dns"))
+    clear_lists(["dn_type", "dn_owner", "dn_data", "dn_ttl", "dt_type", "dt_ms", "dt_status"])
+    bind i = 0
+    while i < len(lines) {
+        bind p = str_split(list_get(lines, i), "|")
+        bind k = field(p, 0)
+        if k == "q" { st_set("dn_server", field(p, 2)) }
+        if k == "rec" {
+            st_lpush("dn_type", field(p, 1))
+            st_lpush("dn_owner", field(p, 2))
+            st_lpush("dn_data", field(p, 3))
+            st_lpush("dn_ttl", fieldn(p, 4))
+        }
+        if k == "time" {
+            st_lpush("dt_type", field(p, 1))
+            st_lpush("dt_ms", fieldn(p, 2))
+            st_lpush("dt_status", field(p, 3))
+        }
+        if k == "done" {
+            st_set("dn_done", 1.0)
+            snd_done()
+        }
+        bind i = i + 1
+    }
+    bind heard = st_get("dn_heard", 0.0)
+    bind nr = st_llen("dn_type")
+    if nr > heard {
+        bind fresh = list_new()
+        bind j = heard
+        while j < nr {
+            if len(fresh) < 8 { bind fresh = list_push(fresh, st_lget("dn_type", j)) }
+            bind j = j + 1.0
+        }
+        snd_records(fresh)
+        st_set("dn_heard", nr)
+    }
+    if job_running("dns") == false {
+        if time_now() - st_get("j_dns_t0", 0.0) > 3.0 { st_set("dn_done", 1.0) }
+    }
+    return 0
+}
+
+# ---------- WHOIS ----------
+fn whois_begin(target) {
+    st_set("wh_target", target)
+    st_set("wh_done", 0.0)
+    st_set("wh_err", "")
+    st_set("wh_scroll", 0.0)
+    st_set("wh_heard", 0.0)
+    clear_lists(["wh_srv", "wh_txt"])
+    if os_win() == false {
+        bind e = os_job_start("whois", target, "")
+        if len(e) > 0 {
+            st_set("wh_err", str_upper(e))
+            st_set("wh_done", 1.0)
+        }
+        return 0
+    }
+    bind ex = list_new()
+    bind ex = list_push(ex, "-Query")
+    bind ex = list_push(ex, target)
+    job_start("whois", "whois.ps1", ex)
+    return 0
+}
+
+fn whois_poll(t) {
+    if t - st_get("wh_at", 0.0) < 0.3 { return 0 }
+    st_set("wh_at", t)
+    if st_get("j_whois_id", 0.0 - 1.0) < 0.0 { return 0 }
+    if st_get("wh_done", 0.0) > 0.5 { return 0 }
+    bind lines = text_lines(job_text("whois"))
+    clear_lists(["wh_srv", "wh_txt"])
+    bind i = 0
+    while i < len(lines) {
+        bind ln = list_get(lines, i)
+        if begins(ln, "srv|") == 1 { st_lpush("wh_srv", str_slice(ln, 4, len(ln) - 4)) }
+        if begins(ln, "txt|") == 1 { st_lpush("wh_txt", str_slice(ln, 4, len(ln) - 4)) }
+        if begins(ln, "err|") == 1 {
+            st_set("wh_err", str_upper(str_slice(ln, 4, len(ln) - 4)))
+            st_set("wh_done", 1.0)
+        }
+        if begins(ln, "done|") == 1 {
+            st_set("wh_done", 1.0)
+            whois_fields()
+            snd_done()
+        }
+        bind i = i + 1
+    }
+    bind ns = st_llen("wh_srv")
+    while st_get("wh_heard", 0.0) < ns {
+        snd_bell(st_get("wh_heard", 0.0))
+        st_set("wh_heard", st_get("wh_heard", 0.0) + 1.0)
+    }
+    if job_running("whois") == false {
+        if time_now() - st_get("j_whois_t0", 0.0) > 3.0 {
+            if st_get("wh_done", 0.0) < 0.5 {
+                st_set("wh_done", 1.0)
+                whois_fields()
+            }
+        }
+    }
+    return 0
+}
+
+# pull the fields every registry spells differently into one card
+fn wh_find(keys) {
+    bind n = st_llen("wh_txt")
+    bind k = 0
+    while k < len(keys) {
+        bind key = str_lower(list_get(keys, k)) + ":"
+        bind m = len(key)
+        bind i = 0.0
+        while i < n {
+            bind ln = str_trim(st_lget("wh_txt", i))
+            if len(ln) > m {
+                if str_lower(str_slice(ln, 0, m)) == key {
+                    bind v = str_trim(str_slice(ln, m, len(ln) - m))
+                    if len(v) > 0 { return v }
+                }
+            }
+            bind i = i + 1.0
+        }
+        bind k = k + 1
+    }
+    return ""
+}
+
+fn whois_fields() {
+    st_set("wf_range", wh_find(["NetRange", "inetnum", "inet6num", "IPv4 Address"]))
+    st_set("wf_cidr", wh_find(["CIDR", "route", "route6"]))
+    st_set("wf_name", wh_find(["NetName", "netname", "Domain Name", "domain"]))
+    st_set("wf_org", wh_find(["OrgName", "org-name", "Organization", "Registrant Organization", "owner", "descr"]))
+    st_set("wf_country", wh_find(["Country", "country", "Registrant Country"]))
+    st_set("wf_abuse", wh_find(["OrgAbuseEmail", "abuse-mailbox", "Registrar Abuse Contact Email", "e-mail"]))
+    st_set("wf_as", wh_find(["OriginAS", "origin", "aut-num"]))
+    st_set("wf_reg", wh_find(["Registrar", "registrar", "source"]))
+    st_set("wf_created", wh_find(["RegDate", "created", "Creation Date", "Registered on"]))
+    st_set("wf_updated", wh_find(["Updated", "last-modified", "Updated Date", "changed"]))
+    st_set("wf_expires", wh_find(["Registry Expiry Date", "Registrar Registration Expiration Date", "Expiry Date", "expires"]))
+    # name servers, up to six
+    clear_lists(["wf_ns"])
+    bind n = st_llen("wh_txt")
+    bind i = 0.0
+    while i < n {
+        bind ln = str_trim(st_lget("wh_txt", i))
+        bind lo = str_lower(ln)
+        bind hit = 0
+        if begins(lo, "name server:") == 1 { bind hit = 12 }
+        if begins(lo, "nserver:") == 1 { bind hit = 8 }
+        if hit > 0 {
+            bind v = str_lower(str_trim(str_slice(ln, hit, len(ln) - hit)))
+            bind dup = 0
+            bind j = 0.0
+            while j < st_llen("wf_ns") {
+                if st_lget("wf_ns", j) == v { bind dup = 1 }
+                bind j = j + 1.0
+            }
+            if dup == 0 {
+                if st_llen("wf_ns") < 6.0 { st_lpush("wf_ns", v) }
+            }
+        }
+        bind i = i + 1.0
+    }
+    return 0
+}
+
+# ---------- PACKETS ----------
+fn cap_start() {
+    if os_win() == false {
+        bind r = os_net_capture(1)
+        if len(num_str(r)) > 0 {
+            st_set("cap_state", "denied: " + str_slice(r, 1, len(r) - 1))
+            return 0
+        }
+        st_set("cap_on", 1.0)
+        st_set("cap_t0", time_now())
+        st_set("cap_heard", 0.0)
+        return 0
+    }
+    write_file("netcache/pkt.txt", "cap|asking|||0|0|0" + nl())
+    if file_exists("netcache/cap.stop") { write_file("netcache/cap.stop", "") }
+    # Start-Process -Verb RunAs raises the UAC prompt; the capture runs elevated
+    # and hidden, and writes only netcache/pkt.txt
+    bind inner = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " + chr(34) + net_dir() + "/capture.ps1" + chr(34) + " -Dir " + chr(34) + net_dir() + chr(34)
+    bind cmd = "Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '" + inner + "'"
+    bind a = list_new()
+    bind a = list_push(a, "-NoProfile")
+    bind a = list_push(a, "-Command")
+    bind a = list_push(a, cmd)
+    proc_start("powershell", a, "netcache/cap-launch.log")
+    st_set("cap_on", 1.0)
+    st_set("cap_t0", time_now())
+    return 0
+}
+
+fn cap_stop() {
+    if os_win() { write_file("netcache/cap.stop", "1") } else { os_net_capture(0) }
+    st_set("cap_on", 0.0)
+    return 0
+}
+
+fn cap_poll(t) {
+    if net_full() == false { return 0 }
+    if t - st_get("cp_at", 0.0) < 0.3 { return 0 }
+    st_set("cp_at", t)
+    bind raw = ""
+    if os_win() {
+        if file_exists("netcache/pkt.txt") == false { return 0 }
+        bind raw = read_file("netcache/pkt.txt")
+    } else {
+        bind raw = os_net_capture_text()
+    }
+    bind lines = text_lines(raw)
+    if len(lines) < 1 { return 0 }
+    bind hdr = str_split(list_get(lines, 0), "|")
+    st_set("cap_state", field(hdr, 1))
+    st_set("cap_ip", field(hdr, 2))
+    bind total = fieldn(hdr, 3)
+    bind bytes = fieldn(hdr, 4)
+    bind dtc = t - st_get("cap_tlast", t)
+    if dtc > 0.2 {
+        bind pr = clampf((total - st_get("cap_total", total)) / dtc, 0.0, 10000000.0)
+        bind br = clampf((bytes - st_get("cap_bytes", bytes)) / dtc, 0.0, 100000000000.0)
+        st_set("cap_pps", pr)
+        st_set("cap_bps", br)
+        lpush_cap("hx_pps", pr, 240.0)
+        if pr > 0.0 { snd_packets(pr) }
+    }
+    st_set("cap_tlast", t)
+    st_set("cap_total", total)
+    st_set("cap_bytes", bytes)
+    clear_lists(["pk_seq", "pk_ms", "pk_dir", "pk_proto", "pk_src", "pk_sport", "pk_dst", "pk_dport", "pk_len", "pk_ttl", "pk_flags", "pk_info", "pk_hex"])
+    bind i = 1
+    while i < len(lines) {
+        bind p = str_split(list_get(lines, i), "|")
+        if field(p, 0) == "pk" {
+            if len(p) >= 14 {
+                st_lpush("pk_seq", fieldn(p, 1))
+                st_lpush("pk_ms", fieldn(p, 2))
+                st_lpush("pk_dir", field(p, 3))
+                st_lpush("pk_proto", field(p, 4))
+                st_lpush("pk_src", field(p, 5))
+                st_lpush("pk_sport", field(p, 6))
+                st_lpush("pk_dst", field(p, 7))
+                st_lpush("pk_dport", field(p, 8))
+                st_lpush("pk_len", fieldn(p, 9))
+                st_lpush("pk_ttl", fieldn(p, 10))
+                st_lpush("pk_flags", field(p, 11))
+                st_lpush("pk_info", field(p, 12))
+                st_lpush("pk_hex", field(p, 13))
+            }
+        }
+        bind i = i + 1
+    }
+    bind syn = 0.0
+    bind fin = 0.0
+    bind last = st_get("cap_heard", 0.0)
+    bind m = st_llen("pk_seq")
+    bind j = 0.0
+    while j < m {
+        if st_lget("pk_seq", j) > last {
+            bind fl = st_lget("pk_flags", j)
+            if has(fl, "S") == 1 { bind syn = syn + 1.0 }
+            if has(fl, "F") == 1 || has(fl, "R") == 1 { bind fin = fin + 1.0 }
+        }
+        bind j = j + 1.0
+    }
+    if m > 0.0 { st_set("cap_heard", st_lget("pk_seq", m - 1.0)) }
+    snd_flags(syn, fin)
+    if field(hdr, 1) == "stopped" { st_set("cap_on", 0.0) }
+    if begins(field(hdr, 1), "denied") == 1 { st_set("cap_on", 0.0) }
+    return 0
+}
+
+# ---------- LingOS path test (os_net_test), on request ----------
+fn pathtest_run() {
+    if os_win() {
+        st_set("pt_text", "")
+        return 0
+    }
+    st_set("pt_text", os_net_test())
+    st_set("pt_at", time_now())
+    return 0
+}

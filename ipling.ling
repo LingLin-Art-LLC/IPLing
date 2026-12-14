@@ -1,0 +1,4112 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  IPLing Atlas — your live connections on a fictional "latency-space" map.
+#
+#  Nothing here asks an outside service where an IP lives. Everything comes
+#  from inside the machine and inside this file:
+#    * netstat -n -o      -> which remote IPs we are talking to (and which PID)
+#    * tasklist           -> process names for those PIDs
+#    * ping               -> round-trip time; the MIN RTT is the radius from home
+#    * tracert -d         -> the hop-by-hop route of the selected host
+#    * tzutil /g          -> which fictional country "home" sits in
+#    * a built-in registry table (first octet -> RIR) -> the compass bearing
+#
+#  Home is the centre. Distance from home = measured ping (log scale), because
+#  ping doesn't lie about distance. Countries are fictional, laid out by how
+#  many milliseconds away their real counterpart would be.
+#
+#  Run:   ling run ipling.ling            (from this folder)
+#         ling run ipling.ling --home TH  (override the home country code)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── fictional regions ────────────────────────────────────────────────────────
+# code|name|r|g|b|rir
+bind REGION_TABLE = "NA|Nordameria|70|140|255|ARIN
+SA|Sudameria|60|205|120|LACNIC
+EU|Eurovia|175|115|255|RIPE
+AF|Afrigo|255|150|60|AFRINIC
+ME|Midrasia|240|200|70|RIPE
+AS|Asyndra|255|85|110|APNIC
+OC|Oceanthe|40|210|215|APNIC"
+
+# ── fictional countries ──────────────────────────────────────────────────────
+# cc|fictional name|region|lat|lon|size(deg)
+bind COUNTRY_TABLE = "US|Amerigon|NA|39|-98|15
+CA|Kanadra|NA|57|-100|15
+MX|Mehicor|NA|23|-102|7
+GT|Gualtema|NA|15|-90|2.5
+CU|Kubara|NA|21.5|-79|2.5
+CR|Kostarra|NA|10|-84|1.6
+PA|Panamar|NA|8.5|-80|1.6
+DO|Domenika|NA|19|-70|1.6
+JM|Jamakka|NA|18|-77|1.3
+PR|Puerta Rika|NA|18.2|-66.5|1.2
+GL|Grenmark|NA|72|-40|8
+BR|Brasilo|SA|-10|-53|12
+AR|Argentum|SA|-35|-65|8
+CL|Chilay|SA|-33|-71|3.5
+CO|Kolumba|SA|4|-73|5
+PE|Perulia|SA|-10|-75|5.5
+VE|Venezola|SA|7|-66|4.5
+EC|Ekwadra|SA|-1.5|-78|2.5
+BO|Bolivra|SA|-17|-64|4.5
+PY|Paragwen|SA|-23|-58|3
+UY|Urugwa|SA|-33|-56|2.2
+GB|Britonia|EU|54|-2|3.6
+IE|Erinmoor|EU|53|-8|2.2
+FR|Frankonne|EU|46.5|2.5|4.5
+DE|Dourmark|EU|51|10|3.8
+NL|Nedderlo|EU|52.2|5.5|1.6
+BE|Belgara|EU|50.6|4.6|1.4
+LU|Luxora|EU|49.8|6.1|1
+ES|Espandra|EU|40|-3.7|4.5
+PT|Portaval|EU|39.5|-8|2.2
+IT|Itallis|EU|42.8|12.5|3.5
+CH|Swizzeria|EU|46.8|8.2|1.5
+AT|Ostrevia|EU|47.5|14.5|1.8
+SE|Svedra|EU|62|15|4.5
+NO|Norrvik|EU|64|11|4.5
+FI|Finnmara|EU|64|26|4
+DK|Danemoor|EU|56|10|1.6
+IS|Islund|EU|65|-18|2.4
+PL|Polondra|EU|52|19|3.2
+CZ|Chekova|EU|49.8|15.5|1.8
+SK|Slovakka|EU|48.7|19.5|1.5
+HU|Hungaro|EU|47.2|19.5|1.8
+RO|Romanda|EU|45.9|25|2.8
+BG|Bulgaro|EU|42.7|25.3|2
+GR|Hellenor|EU|39|22|2.4
+RS|Serbova|EU|44|21|1.8
+HR|Kroatta|EU|45.1|15.5|1.6
+UA|Ukrana|EU|49|32|5
+BY|Belarra|EU|53.7|28|3.2
+LT|Lituvia|EU|55.2|24|1.6
+LV|Latvo|EU|56.9|24.6|1.6
+EE|Estora|EU|58.6|25|1.5
+MD|Moldarra|EU|47|28.5|1.1
+RU|Rusovia|EU|60|70|18
+TR|Turkalia|ME|39|35|4.8
+IL|Isrella|ME|31.5|35|1.2
+SA|Saudara|ME|24|45|7.5
+AE|Emirata|ME|24|54|1.8
+IR|Persara|ME|32|53|6.5
+IQ|Irakka|ME|33|44|3.8
+JO|Jordanna|ME|31|36.5|1.5
+QA|Katarra|ME|25.3|51.2|0.9
+KW|Kuwaro|ME|29.3|47.6|0.9
+LB|Lebanna|ME|33.9|35.8|0.8
+OM|Omarra|ME|21|57|3.2
+YE|Yemenor|ME|15.5|48|3.8
+SY|Syrrha|ME|35|38|2.4
+AZ|Azerbo|ME|40.3|47.7|1.6
+GE|Georgo|ME|42|43.5|1.5
+AM|Armenna|ME|40|45|1.2
+EG|Egyptus|AF|26.8|30.8|5
+ZA|Zuidafra|AF|-29|24|5.5
+NG|Nigerra|AF|9|8.7|4.5
+KE|Kenyara|AF|0.2|37.9|3.6
+MA|Marokko|AF|31.8|-7|3.6
+DZ|Aljera|AF|28|2.6|7.5
+TN|Tunissa|AF|34|9.5|1.8
+ET|Ethiopa|AF|9|40|4.8
+GH|Ghanora|AF|7.9|-1|2.3
+TZ|Tanzara|AF|-6|35|4.2
+CD|Kongara|AF|-3|23|7.5
+AO|Angolle|AF|-12|17.8|5.5
+SN|Senegra|AF|14.5|-14.4|2.3
+CI|Ivora|AF|7.5|-5.5|2.6
+UG|Ugandi|AF|1.3|32.3|2.3
+LY|Libbra|AF|27|17|6.5
+SD|Sudanna|AF|15|30|5.8
+MG|Madagasko|AF|-19|46.7|3.3
+ZW|Zimbara|AF|-19|29.8|2.8
+ML|Malira|AF|17.5|-4|5.5
+NE|Sahelo|AF|17.6|8|5.5
+TD|Chaddra|AF|15|19|5.5
+CM|Kameroo|AF|5.6|12.3|3.3
+MZ|Mozambo|AF|-18|35.5|3.8
+NA|Namibba|AF|-22.5|17|4.2
+BW|Botswe|AF|-22.3|24.7|3.2
+ZM|Zamberra|AF|-13|27.8|3.8
+CN|Chynna|AS|35|103|13
+JP|Nippora|AS|36.5|138.5|3.4
+KR|Korrea|AS|36.3|127.8|1.7
+KP|Norkorra|AS|40|127|1.7
+TW|Taiwa|AS|23.7|121|1.1
+HK|Hongara|AS|22.3|114.2|0.8
+IN|Indara|AS|22|79|9.5
+PK|Pakistra|AS|30|70|4.8
+BD|Bangala|AS|23.7|90.3|2.3
+LK|Lankara|AS|7.8|80.7|1.4
+NP|Nepala|AS|28.4|84|1.8
+TH|Thailo|AS|15.5|101|3.8
+VN|Vietnom|AS|16|107.8|3.2
+MY|Malaysa|AS|4|102|3.2
+SG|Singapor|AS|1.35|103.8|0.8
+ID|Indonessa|AS|-2.5|118|6.5
+PH|Phillipa|AS|12.8|122|3.8
+MM|Myanmo|AS|21|96|4.2
+KH|Kambodra|AS|12.5|105|2
+LA|Laosse|AS|19.8|102.5|2
+MN|Mongorra|AS|46.8|103|6.5
+KZ|Kazakra|AS|48|67|9
+UZ|Uzbekko|AS|41.4|64.5|2.8
+AF|Afganna|AS|33.9|67.7|3.8
+AU|Ostralia|OC|-25|134|12
+NZ|Zealandor|OC|-41.5|173|3.3
+PG|Papuanna|OC|-6.3|145|3.3
+FJ|Fijara|OC|-17.7|178|1.1
+NC|Kaledonna|OC|-21|165.6|1.1"
+
+# ── regional internet registries: first IPv4 octet -> RIR (built in) ─────────
+bind RIR_RIPE = " 2 5 25 31 37 46 51 53 57 62 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 109 141 145 151 176 178 185 188 193 194 195 212 213 217 "
+bind RIR_APNIC = " 1 14 27 36 39 42 43 49 58 59 60 61 101 103 106 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 133 150 153 163 175 180 182 183 202 203 210 211 218 219 220 221 222 223 "
+bind RIR_LACNIC = " 177 179 181 186 187 189 190 191 200 201 "
+bind RIR_AFRINIC = " 41 102 105 154 196 197 "
+
+# candidate countries per RIR, cc:weight
+bind CAND_ARIN = "US:20 CA:4 PR:1 JM:1 DO:1"
+bind CAND_RIPE = "DE:6 GB:6 NL:5 FR:5 RU:5 IT:3 ES:3 SE:2 PL:2 UA:2 CH:2 TR:2 IR:2 IE:2 AT:1 BE:1 CZ:1 DK:1 FI:1 NO:1 RO:1 GR:1 PT:1 IL:1 AE:1 SA:1 HU:1 BG:1 LT:1 LV:1 EE:1 IS:1 LU:1"
+bind CAND_APNIC = "CN:10 JP:7 KR:4 IN:4 AU:4 SG:3 HK:3 TW:2 TH:2 VN:2 ID:2 MY:1 PH:1 NZ:1 PK:1 BD:1"
+bind CAND_LACNIC = "BR:8 MX:3 AR:3 CL:2 CO:2 PE:1 VE:1 EC:1 UY:1"
+bind CAND_AFRINIC = "ZA:5 EG:3 NG:3 KE:2 MA:2 DZ:1 TN:1 GH:1 TZ:1"
+
+# Windows time-zone keyword -> home country
+bind TZ_TABLE = "Pacific:US Mountain:US Central America:GT Central Standard:US Eastern:US Alaskan:US Hawaiian:US Atlantic:CA Newfoundland:CA Canada:CA Mexico:MX GMT:GB Greenwich:GB W. Europe:DE Romance:FR Central Europe:PL Central European:PL E. Europe:RO FLE:UA GTB:GR Russian:RU Russia:RU Turkey:TR Israel:IL Egypt:EG South Africa:ZA W. Central Africa:NG E. Africa:KE Arab:SA Arabian:AE Iran:IR India:IN Pakistan:PK Bangladesh:BD Nepal:NP SE Asia:TH Singapore:SG China:CN Taipei:TW Tokyo:JP Korea:KR North Korea:KP AUS:AU Cen. Australia:AU W. Australia:AU E. Australia:AU New Zealand:NZ E. South America:BR SA Eastern:BR Argentina:AR Pacific SA:CL SA Pacific:CO Venezuela:VE Morocco:MA Myanmar:MM Mongolia:MN"
+
+# ── table field indices ──────────────────────────────────────────────────────
+bind C_CC = 0
+bind C_NAME = 1
+bind C_REG = 2
+bind C_LAT = 3
+bind C_LON = 4
+bind C_DEG = 5
+bind C_X = 6
+bind C_Z = 7
+bind C_RR = 8
+bind C_EXP = 9
+bind C_BRG = 10
+bind C_AX = 11
+bind C_NF = 12
+
+bind H_IP = 0
+bind H_N = 1
+bind H_PORTS = 2
+bind H_PID = 3
+bind H_STATE = 4
+bind H_LAST = 5
+bind H_MIN = 6
+bind H_MAX = 7
+bind H_SUM = 8
+bind H_OK = 9
+bind H_SENT = 10
+bind H_PTIME = 11
+bind H_HIST = 12
+bind H_CI = 13
+bind H_BASIS = 14
+bind H_X = 15
+bind H_Z = 16
+bind H_KIND = 17
+bind H_PEND = 18
+bind H_JIT = 19
+bind H_RIR = 20
+bind H_TH = 21
+bind H_TH0 = 22
+bind H_PATH = 23
+bind H_PMS = 24
+bind H_TRT = 25
+bind H_LBL = 26
+bind H_RAD = 27
+bind H_INB = 28
+bind H_PROC = 29
+bind H_ALERT = 30
+bind H_WHY = 31
+bind H_LPORT = 32
+bind H_NF = 33
+
+# ports that are everyday traffic (anything else adds suspicion)
+bind COMMON_PORTS = " 80 443 53 853 123 993 995 465 587 143 110 25 22 3478 3479 5228 5222 5223 8080 8443 1935 3389 "
+bind ALERT_MIN = 3
+
+bind RMAX = 28
+bind CACHE = "ipling_cache"
+
+# ── small helpers ────────────────────────────────────────────────────────────
+fn hset(H, f, i, v) { list_set(H, f, list_set(H[f], i, v)) }
+
+fn idx_of(xs, v) {
+  bind i = 0
+  bind n = len(xs)
+  while i < n {
+    if xs[i] == v { return i }
+    bind i = i + 1
+  }
+  0 - 1
+}
+
+fn tokens(line) {
+  bind parts = split(line, " ")
+  bind out = list_new()
+  bind i = 0
+  bind n = len(parts)
+  while i < n {
+    bind p = trim(parts[i])
+    if p != "" { bind out = list_push(out, p) }
+    bind i = i + 1
+  }
+  out
+}
+
+fn empty_lists(n) {
+  bind out = list_new()
+  bind i = 0
+  while i < n {
+    bind out = list_push(out, list_new())
+    bind i = i + 1
+  }
+  out
+}
+
+fn rad(d) { d * 0.017453292519943295 }
+
+fn pack(r, g, b) { floor(clamp(r, 0, 255)) * 65536 + floor(clamp(g, 0, 255)) * 256 + floor(clamp(b, 0, 255)) }
+
+# log-scaled radius for a round-trip time in ms
+fn rtt_radius(ms) {
+  bind m = max(ms, 0.05)
+  RMAX * ln(1 + m / 6) / ln(1 + 500 / 6)
+}
+
+# a real-world distance (km) -> plausible minimum RTT (ms)
+fn expected_rtt(km) { 2.5 + km / 65 }
+
+fn gc_km(lat1, lon1, lat2, lon2) {
+  bind p1 = rad(lat1)
+  bind p2 = rad(lat2)
+  bind dp = rad(lat2 - lat1)
+  bind dl = rad(lon2 - lon1)
+  bind a = sin(dp / 2) * sin(dp / 2) + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2)
+  6371 * 2 * atan2(sqrt(a), sqrt(max(0, 1 - a)))
+}
+
+fn bearing(lat1, lon1, lat2, lon2) {
+  bind p1 = rad(lat1)
+  bind p2 = rad(lat2)
+  bind dl = rad(lon2 - lon1)
+  atan2(sin(dl) * cos(p2), cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl))
+}
+
+fn lat_rgb(ms) {
+  if ms == 0 - 2 { return [120, 130, 150] }
+  if ms < 0 { return [255, 60, 110] }
+  if ms < 10 { return [90, 255, 220] }
+  if ms < 40 { return [90, 255, 140] }
+  if ms < 90 { return [190, 255, 90] }
+  if ms < 160 { return [255, 215, 70] }
+  if ms < 260 { return [255, 140, 50] }
+  return [255, 70, 70]
+}
+
+fn fmt_ms(ms) {
+  if ms == 0 - 2 { return "..." }
+  if ms < 0 { return "timeout" }
+  if ms < 1 { return "<1ms" }
+  str(round(ms)) + "ms"
+}
+
+fn short(s, n) {
+  if len(s) <= n { return s }
+  substr(s, 0, n - 1) + "~"
+}
+
+fn is_lan(ip) {
+  if starts_with(ip, "10.") { return true }
+  if starts_with(ip, "192.168.") { return true }
+  if starts_with(ip, "169.254.") { return true }
+  if starts_with(ip, "fe80") { return true }
+  if starts_with(ip, "fd") { return true }
+  if starts_with(ip, "fc") { return true }
+  if starts_with(ip, "172.") {
+    bind o = to_number(split(ip, ".")[1])
+    if o >= 16 { if o <= 31 { return true } }
+  }
+  if starts_with(ip, "100.") {
+    bind o2 = to_number(split(ip, ".")[1])
+    if o2 >= 64 { if o2 <= 127 { return true } }
+  }
+  false
+}
+
+fn is_skip(ip) {
+  if ip == "" { return true }
+  if ip == "*" { return true }
+  if starts_with(ip, "127.") { return true }
+  if starts_with(ip, "0.") { return true }
+  if ip == "::1" { return true }
+  if ip == "::" { return true }
+  false
+}
+
+# "1.2.3.4:443" or "[2606::1]:443" -> [ip, port]
+fn split_addr(a) {
+  if starts_with(a, "[") {
+    bind e = str_find(a, "]")
+    bind ip = substr(a, 1, e - 1)
+    bind pc = str_find(ip, "%")
+    if pc >= 0 { bind ip = substr(ip, 0, pc) }
+    return [ip, substr(a, e + 2)]
+  }
+  bind c = str_find(a, ":")
+  if c < 0 { return [a, ""] }
+  return [substr(a, 0, c), substr(a, c + 1)]
+}
+
+# which registry handed out this address (from the built-in table)
+fn rir_of(ip) {
+  if str_contains(ip, ":") {
+    bind p = str_lower(substr(ip, 0, 2))
+    if p == "24" { return "APNIC" }
+    if p == "26" { return "ARIN" }
+    if p == "2a" { return "RIPE" }
+    if p == "28" { return "LACNIC" }
+    if p == "2c" { return "AFRINIC" }
+    bind k = hash_int(substr(ip, 0, 9), 3)
+    if k == 0 { return "ARIN" }
+    if k == 1 { return "RIPE" }
+    return "APNIC"
+  }
+  bind o = " " + split(ip, ".")[0] + " "
+  if str_contains(RIR_RIPE, o) { return "RIPE" }
+  if str_contains(RIR_APNIC, o) { return "APNIC" }
+  if str_contains(RIR_LACNIC, o) { return "LACNIC" }
+  if str_contains(RIR_AFRINIC, o) { return "AFRINIC" }
+  "ARIN"
+}
+
+fn cand_for(rir) {
+  if rir == "RIPE" { return CAND_RIPE }
+  if rir == "APNIC" { return CAND_APNIC }
+  if rir == "LACNIC" { return CAND_LACNIC }
+  if rir == "AFRINIC" { return CAND_AFRINIC }
+  CAND_ARIN
+}
+
+fn ip_prefix(ip, parts) {
+  if str_contains(ip, ":") {
+    bind gs = split(ip, ":")
+    return list_get(gs, 0) + ":" + list_get(gs, 1)
+  }
+  bind ps = split(ip, ".")
+  bind out = ps[0]
+  bind i = 1
+  while i < parts {
+    bind out = out + "." + list_get(ps, i)
+    bind i = i + 1
+  }
+  out
+}
+
+# ── tables ───────────────────────────────────────────────────────────────────
+fn load_regions() {
+  bind R = empty_lists(6)
+  bind lines = split(REGION_TABLE, "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind p = split(trim(lines[i]), "|")
+    bind R = list_set(R, 0, list_push(R[0], p[0]))
+    bind R = list_set(R, 1, list_push(R[1], p[1]))
+    bind R = list_set(R, 2, list_push(R[2], to_number(p[2])))
+    bind R = list_set(R, 3, list_push(R[3], to_number(p[3])))
+    bind R = list_set(R, 4, list_push(R[4], to_number(p[4])))
+    bind R = list_set(R, 5, list_push(R[5], p[5]))
+    bind i = i + 1
+  }
+  R
+}
+
+fn load_countries(R) {
+  bind C = empty_lists(C_NF)
+  bind lines = split(COUNTRY_TABLE, "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind p = split(trim(lines[i]), "|")
+    bind C = list_set(C, C_CC, list_push(C[C_CC], p[0]))
+    bind C = list_set(C, C_NAME, list_push(C[C_NAME], p[1]))
+    bind C = list_set(C, C_REG, list_push(C[C_REG], idx_of(R[0], p[2])))
+    bind C = list_set(C, C_LAT, list_push(C[C_LAT], to_number(p[3])))
+    bind C = list_set(C, C_LON, list_push(C[C_LON], to_number(p[4])))
+    bind C = list_set(C, C_DEG, list_push(C[C_DEG], to_number(p[5])))
+    bind k = C_X
+    while k < C_NF {
+      bind C = list_set(C, k, list_push(C[k], 0))
+      bind k = k + 1
+    }
+    bind i = i + 1
+  }
+  C
+}
+
+# project every country into latency space around home
+fn layout_countries(C, home) {
+  bind hl = C[C_LAT][home]
+  bind ho = C[C_LON][home]
+  bind i = 0
+  bind n = len(C[C_CC])
+  while i < n {
+    bind la = C[C_LAT][i]
+    bind lo = C[C_LON][i]
+    bind km = gc_km(hl, ho, la, lo)
+    bind b = bearing(hl, ho, la, lo)
+    bind rkm = C[C_DEG][i] * 111
+    bind e = expected_rtt(km)
+    bind r = rtt_radius(e)
+    bind rr = (rtt_radius(expected_rtt(km + rkm)) - rtt_radius(expected_rtt(max(0, km - rkm)))) / 2
+    bind ang = r * min(0.6, rkm / max(km, 1)) * 0.75
+    bind rr = max(rr, ang) * 1.15
+    if i == home {
+      bind r = 0
+      bind e = 1
+      bind rr = rtt_radius(expected_rtt(rkm)) * 0.8
+    }
+    bind rr = clamp(rr, 0.45, 6.5)
+    bind C = hset(C, C_X, i, r * sin(b))
+    bind C = hset(C, C_Z, i, r * cos(b))
+    bind C = hset(C, C_RR, i, rr)
+    bind C = hset(C, C_EXP, i, e)
+    bind C = hset(C, C_BRG, i, b)
+    bind C = hset(C, C_AX, i, 1 + 0.45 * sin(i * 1.7 + 0.3))
+    bind i = i + 1
+  }
+  C
+}
+
+fn country_rgb(C, R, ci) {
+  bind ri = C[C_REG][ci]
+  bind v = ci % 4
+  bind f = 1.0
+  if v == 1 { bind f = 0.78 }
+  if v == 2 { bind f = 0.62 }
+  if v == 3 { bind f = 0.9 }
+  return [R[2][ri] * f, R[3][ri] * f, R[4][ri] * f]
+}
+
+# Weighted-Voronoi land with noisy coasts, merged into horizontal runs.
+# Returns a flat list: x0, x1, z0, z1, r, g, b, ci  (8 per run)
+fn build_land(C, R) {
+  bind cell = 0.42
+  bind lim = RMAX + 2
+  bind n = len(C[C_CC])
+  bind runs = list_new()
+  bind z = 0 - lim
+  while z < lim {
+    bind x = 0 - lim
+    bind cur = 0 - 1
+    bind sx = 0
+    while x < lim + cell {
+      bind best = 0 - 1
+      bind bs = 99
+      if x < lim {
+        if hypot(x, z) < RMAX + 1.2 {
+          bind i = 0
+          while i < n {
+            bind dx = x - C[C_X][i]
+            bind dz = z - C[C_Z][i]
+            bind rr = C[C_RR][i]
+            if abs(dx) < rr * 2 {
+              if abs(dz) < rr * 2 {
+                bind b = C[C_BRG][i]
+                bind ax = C[C_AX][i]
+                bind u = (dx * cos(b) - dz * sin(b)) / ax
+                bind w = (dx * sin(b) + dz * cos(b)) * ax
+                bind s = hypot(u, w) / rr
+                if s < bs {
+                  bind bs = s
+                  bind best = i
+                }
+              }
+            }
+            bind i = i + 1
+          }
+          bind coast = 1.0 + 0.9 * (fbm(x * 0.35, z * 0.35, 4, 11) - 0.42)
+          if bs > coast { bind best = 0 - 1 }
+        }
+      }
+      if best != cur {
+        if cur >= 0 {
+          bind col = country_rgb(C, R, cur)
+          bind runs = list_cat(runs, [sx, x, z, z + cell, col[0], col[1], col[2], cur])
+        }
+        bind cur = best
+        bind sx = x
+      }
+      bind x = x + cell
+    }
+    bind z = z + cell
+  }
+  runs
+}
+
+fn home_from_tz(C, tzname) {
+  bind pairs = split(TZ_TABLE, " ")
+  # keys may contain spaces, so rebuild "key:cc" items
+  bind items = list_new()
+  bind acc = ""
+  bind i = 0
+  while i < len(pairs) {
+    bind p = pairs[i]
+    bind acc = if acc == "" { p } else { acc + " " + p }
+    if str_contains(p, ":") {
+      bind items = list_push(items, acc)
+      bind acc = ""
+    }
+    bind i = i + 1
+  }
+  # longest matching key wins
+  bind best = "US"
+  bind bl = 0
+  bind j = 0
+  while j < len(items) {
+    bind kv = split(items[j], ":")
+    if str_contains(tzname, kv[0]) {
+      if len(kv[0]) > bl {
+        bind bl = len(kv[0])
+        bind best = kv[1]
+      }
+    }
+    bind j = j + 1
+  }
+  best
+}
+
+# ── host placement ───────────────────────────────────────────────────────────
+# Step 1 (prior): the registry that owns the address gives candidate countries;
+#   the one whose expected RTT fits the measured min ping wins.
+# Step 2 (physics check): light in fibre covers ~100 km per ms of RTT, so if the
+#   ping is far too fast for every registry candidate, the address is a CDN /
+#   anycast edge and is re-homed to whatever country fits the latency.
+# Step 3 (triangulation, in the main loop): traceroute paths of pairs of hosts
+#   give the third side of a triangle; the bearing is relaxed to satisfy them.
+fn guess_country(C, ip, rir, minms, home, homerir) {
+  bind cands = split(cand_for(rir), " ")
+  if rir == homerir { bind cands = list_push(cands, C[C_CC][home] + ":4") }
+  bind pre = ip_prefix(ip, 2)
+  bind total = 0
+  bind i = 0
+  while i < len(cands) {
+    bind total = total + to_number(split(cands[i], ":")[1])
+    bind i = i + 1
+  }
+  # no ping yet: weighted pick by /16 so a block stays together
+  if minms < 0 {
+    bind pick = hash_int(pre, floor(total))
+    bind acc = 0
+    bind j = 0
+    while j < len(cands) {
+      bind kv = split(cands[j], ":")
+      bind acc = acc + to_number(kv[1])
+      if pick < acc {
+        bind ci = idx_of(C[C_CC], kv[0])
+        if ci >= 0 { return [ci, "registry " + rir + " (awaiting ping)"] }
+      }
+      bind j = j + 1
+    }
+    return [0, "registry " + rir]
+  }
+  # ping known: the candidate whose expected RTT matches best
+  bind m = max(minms, 0.5)
+  bind best = 0
+  bind bs = 999
+  bind k = 0
+  while k < len(cands) {
+    bind kv2 = split(cands[k], ":")
+    bind ci2 = idx_of(C[C_CC], kv2[0])
+    if ci2 >= 0 {
+      bind e = C[C_EXP][ci2]
+      bind sc = abs(ln(m + 2) - ln(e + 2)) - 0.04 * ln(to_number(kv2[1]) + 1) + 0.05 * hash_str(pre + kv2[0])
+      if sc < bs {
+        bind bs = sc
+        bind best = ci2
+      }
+    }
+    bind k = k + 1
+  }
+  # physically impossible? (ping much faster than the registry country allows)
+  if C[C_EXP][best] > m * 1.7 + 6 {
+    bind best2 = home
+    bind bs2 = 999
+    bind q = 0
+    while q < len(C[C_CC]) {
+      bind e2 = C[C_EXP][q]
+      if e2 <= m * 1.15 + 3 {
+        bind sc2 = abs(ln(m + 2) - ln(e2 + 2)) - 0.06 * ln(C[C_DEG][q] + 1) + 0.12 * hash_str(pre + C[C_CC][q])
+        if sc2 < bs2 {
+          bind bs2 = sc2
+          bind best2 = q
+        }
+      }
+      bind q = q + 1
+    }
+    return [best2, "edge node: " + rir + " block, but " + fmt_ms(minms) + " is too close"]
+  }
+  return [best, "registry " + rir + " + rtt fit"]
+}
+
+# returns [ci, basis, prior bearing, radius]
+fn place(C, ip, kind, minms, home, homerir) {
+  bind jit = hash_str(ip) * 6.283
+  bind jr = hash_str(ip + "r")
+  if kind == 1 {
+    bind r = rtt_radius(max(minms, 0.3)) * 0.6 + 0.5 + jr * 0.6
+    return [home, "local network", jit, r]
+  }
+  bind rir = rir_of(ip)
+  bind g = guess_country(C, ip, rir, minms, home, homerir)
+  bind ci = g[0]
+  bind b = C[C_BRG][ci]
+  bind rr = C[C_RR][ci]
+  if ci == home { bind b = jit }
+  bind cr = hypot(C[C_X][ci], C[C_Z][ci])
+  bind b = b + (jr - 0.5) * min(0.5, rr / max(1, cr))
+  bind r = 0
+  if minms >= 0 {
+    bind r = rtt_radius(minms)
+  } else {
+    bind r = cr + (jr - 0.5) * rr * 0.8
+    if ci == home { bind r = rr * 0.6 * jr + 0.6 }
+  }
+  return [ci, g[1], b, r]
+}
+
+# which fictional land a map point falls on (same rule the coastline uses)
+fn land_at(C, x, z, fallback) {
+  bind best = fallback
+  bind bs = 99
+  bind i = 0
+  bind n = len(C[C_CC])
+  while i < n {
+    bind dx = x - C[C_X][i]
+    bind dz = z - C[C_Z][i]
+    bind rr = C[C_RR][i]
+    if abs(dx) < rr * 3 {
+      if abs(dz) < rr * 3 {
+        bind b = C[C_BRG][i]
+        bind ax = C[C_AX][i]
+        bind u = (dx * cos(b) - dz * sin(b)) / ax
+        bind w = (dx * sin(b) + dz * cos(b)) * ax
+        bind s = hypot(u, w) / rr
+        if s < bs {
+          bind bs = s
+          bind best = i
+        }
+      }
+    }
+    bind i = i + 1
+  }
+  best
+}
+
+fn wrap_angle(a) { atan2(sin(a), cos(a)) }
+
+# Distance between two hosts from their traceroutes: the last router both
+# paths share is where they part ways, so
+#   d(A,B) ~ (rttA - rtt_shared) + (rttB - rtt_shared)
+# Returns -1 when either host has no usable path or ping.
+fn path_distance(pa, ma, pb, mb, ra, rb) {
+  if ra < 0 { return 0 - 1 }
+  if rb < 0 { return 0 - 1 }
+  if len(pa) == 0 { return 0 - 1 }
+  if len(pb) == 0 { return 0 - 1 }
+  bind rc = 0
+  bind i = 0
+  bind n = min(len(pa), len(pb))
+  bind going = true
+  while going {
+    if i >= n {
+      bind going = false
+    } else {
+      if pa[i] == pb[i] {
+        if pa[i] != "*" {
+          bind v = min(ma[i], mb[i])
+          if v < 0 { bind v = max(ma[i], mb[i]) }
+          if v >= 0 { bind rc = min(v, min(ra, rb)) }
+        }
+        bind i = i + 1
+      } else {
+        bind going = false
+      }
+    }
+  }
+  # routes detour; the straight-line gap is shorter than the path through the split
+  max(0.3, ((ra - rc) + (rb - rc)) * 0.7)
+}
+
+# one triangulation step for host i: nudge its bearing so that, for every
+# traced peer j, the triangle (home, i, j) has sides (r_i, r_j, d_ij).
+fn relax_host(H, PD, n, i) {
+  if H[H_KIND][i] != 0 { return H[H_TH][i] }
+  bind ri = H[H_MIN][i]
+  bind th = H[H_TH][i]
+  bind prior = H[H_TH0][i]
+  bind wsum = 0.25
+  bind acc = wrap_angle(prior - th) * 0.25
+  if ri > 0 {
+    bind j = 0
+    while j < n {
+      if j != i {
+        bind d = PD[i * n + j]
+        if d > 0 {
+          bind rj = H[H_MIN][j]
+          if rj > 0 {
+            bind cosang = clamp((ri * ri + rj * rj - d * d) / (2 * ri * rj), 0 - 1, 1)
+            bind want = acos(cosang)
+            bind delta = wrap_angle(th - H[H_TH][j])
+            bind sgn = 1
+            if delta < 0 { bind sgn = 0 - 1 }
+            if abs(delta) < 0.0001 {
+              if hash_str(H[H_IP][i] + H[H_IP][j]) < 0.5 { bind sgn = 0 - 1 }
+            }
+            bind w = 1 / (1 + d / 25)
+            if H[H_KIND][j] == 2 { bind w = w * 3 }
+            bind acc = acc + (sgn * want - delta) * w
+            bind wsum = wsum + w
+          }
+        }
+      }
+      bind j = j + 1
+    }
+  }
+  wrap_angle(th + 0.35 * acc / wsum)
+}
+
+fn build_pd(H) {
+  bind n = len(H[H_IP])
+  bind PD = list_new()
+  bind i = 0
+  while i < n * n {
+    bind PD = list_push(PD, 0 - 1)
+    bind i = i + 1
+  }
+  bind a = 0
+  while a < n {
+    if H[H_KIND][a] != 1 {
+      if len(H[H_PATH][a]) > 0 {
+        bind b = a + 1
+        while b < n {
+          if H[H_KIND][b] != 1 {
+            bind d = path_distance(H[H_PATH][a], H[H_PMS][a], H[H_PATH][b], H[H_PMS][b], H[H_MIN][a], H[H_MIN][b])
+            if d > 0 {
+              bind PD = list_set(PD, a * n + b, d)
+              bind PD = list_set(PD, b * n + a, d)
+            }
+          }
+          bind b = b + 1
+        }
+      }
+    }
+    bind a = a + 1
+  }
+  PD
+}
+
+fn peers_of(PD, n, i) {
+  bind c = 0
+  bind j = 0
+  while j < n {
+    if PD[i * n + j] > 0 { bind c = c + 1 }
+    bind j = j + 1
+  }
+  c
+}
+
+# ── parsers ──────────────────────────────────────────────────────────────────
+fn parse_ping(text) {
+  if text == () { return 0 - 1 }
+  bind i = str_find(text, "time=")
+  if i < 0 {
+    bind i2 = str_find(text, "time<")
+    if i2 >= 0 { return 0.5 }
+    return 0 - 1
+  }
+  bind rest = substr(text, i + 5, 12)
+  bind m = str_find(rest, "ms")
+  if m < 0 { return 0 - 1 }
+  to_number(substr(rest, 0, m))
+}
+
+# netstat -n -o -> list of [ip, port, state, pid] for remote endpoints
+fn parse_netstat(text) {
+  bind out = list_new()
+  if text == () { return out }
+  bind lines = split(text, "\n")
+  # pass 1: which local ports are listening (servers on this machine)
+  bind listen = " "
+  bind mine = " "
+  bind i = 0
+  while i < len(lines) {
+    bind t = tokens(lines[i])
+    if len(t) >= 4 {
+      if t[0] == "TCP" {
+        bind la = split_addr(t[1])
+        if t[3] == "LISTENING" { bind listen = listen + la[1] + " " }
+        if !str_contains(mine, " " + la[0] + " ") { bind mine = mine + la[0] + " " }
+      }
+    }
+    bind i = i + 1
+  }
+  # pass 2: remote endpoints -> [ip, port, state, pid, local port, inbound]
+  bind i = 0
+  while i < len(lines) {
+    bind t = tokens(lines[i])
+    if len(t) >= 5 {
+      if t[0] == "TCP" {
+        bind a = split_addr(t[2])
+        bind is_self = str_contains(mine, " " + a[0] + " ")
+        if !is_skip(a[0]) {
+          if t[3] != "LISTENING" {
+            if is_self { bind t = ["", "", "", "LISTENING", ""] }
+          }
+          if t[3] != "LISTENING" {
+            bind lp = split_addr(t[1])[1]
+            bind inb = 0
+            if str_contains(listen, " " + lp + " ") { bind inb = 1 }
+            bind out = list_push(out, [a[0], a[1], t[3], t[4], lp, inb])
+          }
+        }
+      }
+    }
+    bind i = i + 1
+  }
+  out
+}
+
+# tasklist /fo csv /nh -> [pids, names]
+fn parse_tasklist(text) {
+  bind pids = list_new()
+  bind names = list_new()
+  if text == () { return [pids, names] }
+  bind lines = split(text, "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind p = split(trim(lines[i]), "\",\"")
+    if len(p) >= 2 {
+      bind names = list_push(names, str_replace(p[0], "\"", ""))
+      bind pids = list_push(pids, p[1])
+    }
+    bind i = i + 1
+  }
+  return [pids, names]
+}
+
+# tracert -d -> [ips, ms]  ("*" ip for silent hops, -1 ms for timeouts)
+fn parse_trace(text) {
+  bind ips = list_new()
+  bind mss = list_new()
+  if text == () { return [ips, mss] }
+  bind lines = split(text, "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind t = tokens(lines[i])
+    if len(t) >= 2 {
+      bind c0 = ord(t[0])
+      if c0 >= 48 {
+        if c0 <= 57 {
+          bind sum = 9999
+          bind cnt = 0
+          bind j = 1
+          while j < len(t) {
+            bind tk = t[j]
+            if tk == "<1" {
+              bind sum = min(sum, 0.5)
+              bind cnt = cnt + 1
+            } else {
+              bind v = to_number(tk)
+              if v > 0 {
+                if j + 1 < len(t) {
+                  if t[j + 1] == "ms" {
+                    bind sum = min(sum, v)
+                    bind cnt = cnt + 1
+                  }
+                }
+              }
+            }
+            bind j = j + 1
+          }
+          bind last = t[len(t) - 1]
+          bind ip = "*"
+          if str_contains(last, ".") { bind ip = last }
+          if str_contains(last, ":") { bind ip = last }
+          if last == "out." { bind ip = "*" }
+          bind ms = 0 - 1
+          if cnt > 0 { bind ms = sum }
+          bind ips = list_push(ips, ip)
+          bind mss = list_push(mss, ms)
+        }
+      }
+    }
+    bind i = i + 1
+  }
+  return [ips, mss]
+}
+
+# ── hosts ────────────────────────────────────────────────────────────────────
+fn new_host(H, ip, port, state, pid) {
+  bind H = list_set(H, H_IP, list_push(H[H_IP], ip))
+  bind H = list_set(H, H_N, list_push(H[H_N], 1))
+  bind H = list_set(H, H_PORTS, list_push(H[H_PORTS], port))
+  bind H = list_set(H, H_PID, list_push(H[H_PID], pid))
+  bind H = list_set(H, H_STATE, list_push(H[H_STATE], state))
+  bind H = list_set(H, H_LAST, list_push(H[H_LAST], 0 - 2))
+  bind H = list_set(H, H_MIN, list_push(H[H_MIN], 0 - 1))
+  bind H = list_set(H, H_MAX, list_push(H[H_MAX], 0))
+  bind H = list_set(H, H_SUM, list_push(H[H_SUM], 0))
+  bind H = list_set(H, H_OK, list_push(H[H_OK], 0))
+  bind H = list_set(H, H_SENT, list_push(H[H_SENT], 0))
+  bind H = list_set(H, H_PTIME, list_push(H[H_PTIME], 0 - 100))
+  bind H = list_set(H, H_HIST, list_push(H[H_HIST], list_new()))
+  bind H = list_set(H, H_CI, list_push(H[H_CI], 0))
+  bind H = list_set(H, H_BASIS, list_push(H[H_BASIS], ""))
+  bind H = list_set(H, H_X, list_push(H[H_X], 0))
+  bind H = list_set(H, H_Z, list_push(H[H_Z], 0))
+  bind kind = 0
+  if is_lan(ip) { bind kind = 1 }
+  bind H = list_set(H, H_KIND, list_push(H[H_KIND], kind))
+  bind H = list_set(H, H_PEND, list_push(H[H_PEND], 0))
+  bind H = list_set(H, H_JIT, list_push(H[H_JIT], 0))
+  bind H = list_set(H, H_RIR, list_push(H[H_RIR], if kind == 1 { "LAN" } else { rir_of(ip) }))
+  bind H = list_set(H, H_TH, list_push(H[H_TH], 0 - 99))
+  bind H = list_set(H, H_TH0, list_push(H[H_TH0], 0))
+  bind H = list_set(H, H_PATH, list_push(H[H_PATH], list_new()))
+  bind H = list_set(H, H_PMS, list_push(H[H_PMS], list_new()))
+  bind H = list_set(H, H_TRT, list_push(H[H_TRT], 0 - 1000))
+  bind H = list_set(H, H_LBL, list_push(H[H_LBL], ""))
+  bind H = list_set(H, H_RAD, list_push(H[H_RAD], 1))
+  bind H = list_set(H, H_INB, list_push(H[H_INB], 0))
+  bind H = list_set(H, H_PROC, list_push(H[H_PROC], "pid " + pid))
+  bind H = list_set(H, H_ALERT, list_push(H[H_ALERT], 0))
+  bind H = list_set(H, H_WHY, list_push(H[H_WHY], ""))
+  bind H = list_set(H, H_LPORT, list_push(H[H_LPORT], ""))
+  H
+}
+
+# rebuild the host table from fresh netstat rows, keeping ping history
+fn merge_hosts(old, rows) {
+  bind H = empty_lists(H_NF)
+  bind i = 0
+  while i < len(rows) {
+    bind r = rows[i]
+    bind k = idx_of(H[H_IP], r[0])
+    if k < 0 {
+      bind H = new_host(H, r[0], r[1], r[2], r[3])
+      bind k = len(H[H_IP]) - 1
+      bind o = idx_of(old[H_IP], r[0])
+      if o >= 0 {
+        bind f = H_LAST
+        while f < H_NF {
+          bind keep = true
+          if f == H_KIND { bind keep = false }
+          if f == H_INB { bind keep = false }
+          if f == H_LPORT { bind keep = false }
+          if keep { bind H = hset(H, f, k, old[f][o]) }
+          bind f = f + 1
+        }
+      }
+      if r[2] != "LANDMARK" {
+        bind H = hset(H, H_INB, k, r[5])
+        bind H = hset(H, H_LPORT, k, r[4])
+      }
+      if r[2] == "LANDMARK" {
+        bind H = hset(H, H_N, k, 0)
+        bind H = hset(H, H_KIND, k, 2)
+        bind H = hset(H, H_LBL, k, r[4])
+        bind H = hset(H, H_TH0, k, r[5])
+        bind H = hset(H, H_TH, k, r[5])
+      }
+    } else {
+      bind H = hset(H, H_N, k, H[H_N][k] + 1)
+      if r[5] == 1 {
+        bind H = hset(H, H_INB, k, 1)
+        bind H = hset(H, H_LPORT, k, r[4])
+      }
+      bind ps = H[H_PORTS][k]
+      if !str_contains(" " + ps + " ", " " + r[1] + " ") {
+        if len(ps) < 18 { bind H = hset(H, H_PORTS, k, ps + " " + r[1]) }
+      }
+    }
+    bind i = i + 1
+  }
+  H
+}
+
+fn set_pos(H, C, i, fallback_ci) {
+  bind x = H[H_RAD][i] * sin(H[H_TH][i])
+  bind z = H[H_RAD][i] * cos(H[H_TH][i])
+  bind H = hset(H, H_X, i, x)
+  bind H = hset(H, H_Z, i, z)
+  if H[H_KIND][i] != 1 {
+    if H[H_MIN][i] >= 0 { bind H = hset(H, H_CI, i, land_at(C, x, z, fallback_ci)) }
+  }
+  H
+}
+
+fn place_all(H, C, home, homerir, PD) {
+  bind n = len(H[H_IP])
+  bind i = 0
+  while i < n {
+    bind p = place(C, H[H_IP][i], H[H_KIND][i], H[H_MIN][i], home, homerir)
+    bind H = hset(H, H_CI, i, p[0])
+    bind H = hset(H, H_RAD, i, p[3])
+    bind peers = 0
+    if len(PD) == n * n { bind peers = peers_of(PD, n, i) }
+    if H[H_KIND][i] == 2 {
+      bind H = hset(H, H_BASIS, i, "landmark (you pinned its position)")
+    } else {
+      bind H = hset(H, H_TH0, i, p[2])
+      if peers == 0 {
+        bind H = hset(H, H_TH, i, p[2])
+        bind H = hset(H, H_BASIS, i, p[1])
+      } else {
+        if H[H_TH][i] < 0 - 50 { bind H = hset(H, H_TH, i, p[2]) }
+        bind H = hset(H, H_BASIS, i, p[1] + ", triangulated vs " + peers + " peers")
+      }
+    }
+    bind H = set_pos(H, C, i, p[0])
+    bind i = i + 1
+  }
+  H
+}
+
+fn load_landmarks(path, hlat, hlon) {
+  bind out = list_new()
+  if !file_exists(path) { return out }
+  bind lines = split(read_file(path), "
+")
+  bind i = 0
+  while i < len(lines) {
+    bind ln0 = trim(lines[i])
+    if ln0 != "" {
+      if !starts_with(ln0, "#") {
+        bind p = split(ln0, "|")
+        if len(p) >= 3 {
+          bind lbl = trim(p[0])
+          if len(p) >= 4 { bind lbl = trim(p[3]) }
+          bind b = bearing(hlat, hlon, to_number(trim(p[1])), to_number(trim(p[2])))
+          bind out = list_push(out, [trim(p[0]), "", "LANDMARK", "", lbl, b])
+        }
+      }
+    }
+    bind i = i + 1
+  }
+  out
+}
+
+# ── processes, baseline and suspicion ───────────────────────────────────────
+fn proc_name(TP, TN, pid) {
+  if pid == "0" { return "closing (TIME_WAIT)" }
+  if pid == "4" { return "System" }
+  bind k = idx_of(TP, pid)
+  if k >= 0 { return TN[k] }
+  "pid " + pid
+}
+
+fn tag_procs(H, TP, TN) {
+  bind i = 0
+  while i < len(H[H_IP]) {
+    if H[H_KIND][i] == 2 {
+      bind H = hset(H, H_PROC, i, "landmarks")
+    } else {
+      bind H = hset(H, H_PROC, i, proc_name(TP, TN, H[H_PID][i]))
+    }
+    bind i = i + 1
+  }
+  H
+}
+
+# Baseline = everything this machine normally talks to, kept in a text file,
+# one line per remote IP ever seen:   ip|process|port|registry
+# BL = [ip set, /16 set, process set, registry set, port set, file text]
+fn bl_has(set, v) { str_contains(set, "|" + v + "|") }
+
+fn bl_put(set, v) {
+  if bl_has(set, v) { return set }
+  set + v + "|"
+}
+
+fn bl_add(BL, ip, proc, port, rir, write) {
+  bind BL = list_set(BL, 0, bl_put(BL[0], ip))
+  bind BL = list_set(BL, 1, bl_put(BL[1], ip_prefix(ip, 2)))
+  bind BL = list_set(BL, 2, bl_put(BL[2], str_lower(proc)))
+  bind BL = list_set(BL, 3, bl_put(BL[3], rir))
+  bind BL = list_set(BL, 4, bl_put(BL[4], port))
+  bind txt = BL[5] + ip + "|" + proc + "|" + port + "|" + rir + "\n"
+  if write { bind BL = list_set(BL, 5, txt) }
+  if !write { bind BL = list_set(BL, 5, txt) }
+  BL
+}
+
+fn load_baseline(path) {
+  bind BL = ["|", "|", "|", "|", "|", ""]
+  if !file_exists(path) { return BL }
+  bind lines = split(read_file(path), "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind p = split(trim(lines[i]), "|")
+    if len(p) >= 4 { bind BL = bl_add(BL, p[0], p[1], p[2], p[3], false) }
+    bind i = i + 1
+  }
+  BL
+}
+
+# Score an IP that is not in the baseline. Returns [score, reasons].
+fn suspicion(BL, H, i) {
+  bind ip = H[H_IP][i]
+  bind score = 1
+  bind why = "never seen before"
+  if !bl_has(BL[1], ip_prefix(ip, 2)) {
+    if H[H_KIND][i] == 0 { bind score = score + 1 }
+    bind why = why + ", new network " + ip_prefix(ip, 2) + ".x"
+  }
+  bind proc = H[H_PROC][i]
+  if proc == "closing (TIME_WAIT)" {
+    bind why = why + ", already closing"
+  } else {
+  if starts_with(proc, "pid ") {
+    bind score = score + 1
+    bind why = why + ", process unknown"
+  } else {
+    if !bl_has(BL[2], str_lower(proc)) {
+      bind score = score + 2
+      bind why = why + ", first time " + proc + " went online"
+    }
+  }
+  }
+  if H[H_INB][i] == 1 {
+    bind score = score + 2
+    bind why = why + ", INBOUND to your port " + H[H_LPORT][i]
+  }
+  bind ports = split(trim(H[H_PORTS][i]), " ")
+  bind odd = ""
+  bind q = 0
+  while q < len(ports) {
+    if ports[q] != "" {
+      if !str_contains(COMMON_PORTS, " " + ports[q] + " ") { bind odd = ports[q] }
+    }
+    bind q = q + 1
+  }
+  if odd != "" {
+    if H[H_INB][i] == 0 {
+      bind score = score + 1
+      bind why = why + ", unusual port " + odd
+    }
+  }
+  if H[H_KIND][i] == 0 {
+    if !bl_has(BL[3], H[H_RIR][i]) {
+      bind score = score + 1
+      bind why = why + ", first contact with registry " + H[H_RIR][i]
+    }
+  }
+  if H[H_KIND][i] == 1 { bind why = why + " (device on your LAN)" }
+  return [score, why]
+}
+
+fn hsl_rgb(h, sat, l) {
+  bind c = (1 - abs(2 * l - 1)) * sat
+  bind hp = fract(h) * 6
+  bind x = c * (1 - abs(hp % 2 - 1))
+  bind m = l - c / 2
+  bind r = c
+  bind g = x
+  bind b = 0
+  if hp >= 1 {
+    bind r = x
+    bind g = c
+  }
+  if hp >= 2 {
+    bind r = 0
+    bind g = c
+    bind b = x
+  }
+  if hp >= 3 {
+    bind g = x
+    bind b = c
+  }
+  if hp >= 4 {
+    bind r = x
+    bind g = 0
+    bind b = c
+  }
+  if hp >= 5 {
+    bind r = c
+    bind b = x
+  }
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
+}
+
+fn prog_rgb(name) { hsl_rgb(hash_str(str_lower(name)), 0.75, 0.62) }
+
+fn zeros(n) {
+  bind out = list_new()
+  bind i = 0
+  while i < n {
+    bind out = list_push(out, 0)
+    bind i = i + 1
+  }
+  out
+}
+
+# Per-program aggregate + pie layout for the Programs tab.
+# P = [names, conns, hosts, alerts, ms_sum, ms_cnt, pids, a0, a1, host_angle, order, inbound]
+bind P_NAME = 0
+bind P_CONN = 1
+bind P_HOSTS = 2
+bind P_ALERT = 3
+bind P_MSUM = 4
+bind P_MCNT = 5
+bind P_PIDS = 6
+bind P_A0 = 7
+bind P_A1 = 8
+bind P_HA = 9
+bind P_ORD = 10
+bind P_INB = 11
+
+fn build_programs(H) {
+  bind names = list_new()
+  bind n = len(H[H_IP])
+  bind i = 0
+  while i < n {
+    if idx_of(names, H[H_PROC][i]) < 0 { bind names = list_push(names, H[H_PROC][i]) }
+    bind i = i + 1
+  }
+  bind np = len(names)
+  bind conns = zeros(np)
+  bind hosts = zeros(np)
+  bind alerts = zeros(np)
+  bind msum = zeros(np)
+  bind mcnt = zeros(np)
+  bind inb = zeros(np)
+  bind pids = list_new()
+  bind j = 0
+  while j < np {
+    bind pids = list_push(pids, " ")
+    bind j = j + 1
+  }
+  bind hp = list_new()
+  bind i = 0
+  while i < n {
+    bind k = idx_of(names, H[H_PROC][i])
+    bind hp = list_push(hp, k)
+    bind conns = list_set(conns, k, conns[k] + H[H_N][i])
+    bind hosts = list_set(hosts, k, hosts[k] + 1)
+    if H[H_ALERT][i] >= ALERT_MIN { bind alerts = list_set(alerts, k, alerts[k] + 1) }
+    if H[H_INB][i] == 1 { bind inb = list_set(inb, k, inb[k] + 1) }
+    if H[H_MIN][i] >= 0 {
+      bind msum = list_set(msum, k, msum[k] + H[H_MIN][i])
+      bind mcnt = list_set(mcnt, k, mcnt[k] + 1)
+    }
+    bind pd = H[H_PID][i]
+    if pd != "" {
+      if !str_contains(pids[k], " " + pd + " ") { bind pids = list_set(pids, k, pids[k] + pd + " ") }
+    }
+    bind i = i + 1
+  }
+  # order by connection count (insertion sort)
+  bind order = list_new()
+  bind j = 0
+  while j < np {
+    bind order = list_push(order, j)
+    bind q = len(order) - 1
+    while q > 0 {
+      if conns[order[q - 1]] < conns[order[q]] {
+        bind tmp = order[q - 1]
+        bind order = list_set(order, q - 1, order[q])
+        bind order = list_set(order, q, tmp)
+        bind q = q - 1
+      } else {
+        bind q = 0
+      }
+    }
+    bind j = j + 1
+  }
+  # angular sectors sized by host count
+  bind total = 0
+  bind j = 0
+  while j < np {
+    bind total = total + hosts[j] + 0.6
+    bind j = j + 1
+  }
+  bind a0 = zeros(np)
+  bind a1 = zeros(np)
+  bind acc = 0
+  bind j = 0
+  while j < len(order) {
+    bind k2 = order[j]
+    bind span = 6.283185 * (hosts[k2] + 0.6) / max(total, 1)
+    bind a0 = list_set(a0, k2, acc)
+    bind a1 = list_set(a1, k2, acc + span)
+    bind acc = acc + span
+    bind j = j + 1
+  }
+  # each host gets a slot inside its program's sector
+  bind slot = zeros(np)
+  bind ha = list_new()
+  bind i = 0
+  while i < n {
+    bind k3 = hp[i]
+    bind sp = a1[k3] - a0[k3]
+    bind ha = list_push(ha, a0[k3] + sp * (slot[k3] + 0.8) / (hosts[k3] + 0.6))
+    bind slot = list_set(slot, k3, slot[k3] + 1)
+    bind i = i + 1
+  }
+  return [names, conns, hosts, alerts, msum, mcnt, pids, a0, a1, ha, order, inb]
+}
+
+# Programs tab: hubs sit on an inner ring, their hosts fan out by ping
+bind PHUB = 7
+fn prog_radius(ms) {
+  if ms < 0 { return PHUB + 1.6 + RMAX * 0.75 * 1.08 }
+  PHUB + 1.6 + rtt_radius(ms) * 0.75
+}
+
+fn sort_key(H, C, i, mode) {
+  if mode == 1 {
+    bind m = H[H_MIN][i]
+    if m < 0 { return 100000 + i }
+    return m
+  }
+  if mode == 2 { return C[C_REG][H[H_CI][i]] * 1000 + H[H_CI][i] }
+  0 - H[H_N][i] * 1000 + i * 0.001
+}
+
+fn sorted_order(H, C, mode) {
+  bind n = len(H[H_IP])
+  bind order = list_new()
+  bind keys = list_new()
+  bind i = 0
+  while i < n {
+    bind k = sort_key(H, C, i, mode)
+    # insertion
+    bind j = len(order)
+    bind order = list_push(order, i)
+    bind keys = list_push(keys, k)
+    while j > 0 {
+      if keys[j - 1] > k {
+        bind order = list_set(order, j, order[j - 1])
+        bind keys = list_set(keys, j, keys[j - 1])
+        bind order = list_set(order, j - 1, i)
+        bind keys = list_set(keys, j - 1, k)
+        bind j = j - 1
+      } else {
+        bind j = 0
+      }
+    }
+    bind i = i + 1
+  }
+  order
+}
+
+# ── sound: the map as a 3D additive-synth soundscape (ling-audio) ────────────
+# Each loud-enough host is a voice made of NPART sine partials (additive
+# synthesis), placed at its pillar so it pans and fades as you orbit. Pitch is
+# latency (near = high, far = low, on a pentatonic ladder), brightness is the
+# connection count, the spectrum's shape is the host's kind and region, jitter
+# is vibrato. Packets riding the arcs TICK when they reach the host and TOCK
+# when the reply lands back home, so the gap between them is the ping you hear.
+bind NVOICE = 8
+bind NPART = 5
+bind SLOT0 = 2
+bind PENTA = [0, 2, 4, 7, 9]
+
+# what the map shows for a host: min ping, else last result (-1 lost, -2 unsent)
+fn host_ms(H, i) {
+  if H[H_OK][i] > 0 { return H[H_MIN][i] }
+  if H[H_SENT][i] == 0 { return 0 - 2 }
+  H[H_LAST][i]
+}
+
+# latency -> pitch: 20 pentatonic steps (4 octaves) from 1760 Hz down to 110 Hz
+fn lat_hz(ms) {
+  bind m = max(ms, 0.3)
+  bind u = 1 - clamp(ln(1 + m) / ln(401), 0, 1)
+  bind steps = floor(u * 20)
+  bind semi = floor(steps / 5) * 12 + PENTA[steps % 5]
+  110 * pow(2, semi / 12)
+}
+
+# partial k (1..NPART) frequency ratio: harmonic for internet hosts, odd-only
+# (hollow, clarinet-like) for the LAN, stretched and bell-like for alerts
+fn part_ratio(k, kind, alert) {
+  if alert >= ALERT_MIN { return k * (1 + 0.035 * k * k) }
+  if kind == 1 { return 2 * k - 1 }
+  k
+}
+
+# partial k loudness: more connections light more partials; each region gets
+# its own spectral tilt so Eurovia and Asyndra don't sound alike
+fn part_amp(k, conns, reg) {
+  bind lit = min(NPART, 1 + floor(ln(1 + conns) * 1.6))
+  if k > lit { return 0 }
+  bind tilt = 0.8 + (reg % 4) * 0.35
+  1 / pow(k, tilt)
+}
+
+fn snd_y(H, i) { 0 - 0.12 - (0.5 + 0.55 * ln(1 + H[H_N][i])) }
+
+# choose which hosts get voices: busy and close to the listener (the camera's
+# pivot) win, the selected host always does. Voices keep their slot while they
+# stay in the top set, so nothing swoops between hosts needlessly.
+fn pick_voices(H, VIP, sel, lx, lz) {
+  bind n = len(H[H_IP])
+  bind SC = list_new()
+  bind i = 0
+  while i < n {
+    bind d = hypot(H[H_X][i] - lx, H[H_Z][i] - lz)
+    bind sc = (1 + ln(1 + H[H_N][i])) / (1 + d * 0.12)
+    if host_ms(H, i) == 0 - 2 { bind sc = sc * 0.2 }
+    if H[H_IP][i] == sel { bind sc = 1000000 }
+    bind SC = list_push(SC, sc)
+    bind i = i + 1
+  }
+  bind top = list_new()
+  bind t = 0
+  while t < min(NVOICE, n) {
+    bind best = 0 - 1
+    bind bv = 0 - 1
+    bind j = 0
+    while j < n {
+      if SC[j] > bv {
+        if idx_of(top, H[H_IP][j]) < 0 {
+          bind bv = SC[j]
+          bind best = j
+        }
+      }
+      bind j = j + 1
+    }
+    if best >= 0 { bind top = list_push(top, H[H_IP][best]) }
+    bind t = t + 1
+  }
+  bind out = list_new()
+  bind s = 0
+  while s < NVOICE {
+    bind v = VIP[s]
+    if idx_of(top, v) < 0 { bind v = "" }
+    bind out = list_push(out, v)
+    bind s = s + 1
+  }
+  bind t = 0
+  while t < len(top) {
+    if idx_of(out, top[t]) < 0 {
+      bind fr = idx_of(out, "")
+      if fr >= 0 { bind out = list_set(out, fr, top[t]) }
+    }
+    bind t = t + 1
+  }
+  return out
+}
+
+# push this frame's voices to the engine. Tone positions are listener-relative
+# (ling-audio rotates tones by the listener but doesn't subtract its position).
+fn sound_voices(H, C, VIP, sel, lx, lz, gain, total) {
+  # home: a breathing A1 drone (sub, fifth, detuned saws) that swells and
+  # brightens with how much the machine is talking. Drones sit at world
+  # positions (the engine makes them listener-relative, unlike tones).
+  bind hg = gain * min(0.09, 0.02 + 0.012 * ln(1 + total))
+  audio_drone(0, 0, 0 - 0.5, 0, 55, hg * 1.6, 6, clamp(ln(1 + total) / 5, 0.1, 0.8), 0.05)
+  # the selected host hums a low drone at its pillar, two octaves under its voice
+  bind dsi = 0 - 1
+  if sel != "" { bind dsi = idx_of(H[H_IP], sel) }
+  bind dms = 0 - 1
+  if dsi >= 0 { bind dms = host_ms(H, dsi) }
+  if dms > 0 {
+    audio_drone(1, H[H_X][dsi], snd_y(H, dsi), H[H_Z][dsi], lat_hz(dms) / 4, gain * 0.05, 9, 0.25, 0.12)
+  } else {
+    audio_drone(1, 0, 0, 0, 55, 0)
+  }
+  bind s = 0
+  while s < NVOICE {
+    bind i = idx_of(H[H_IP], VIP[s])
+    bind k = 1
+    while k <= NPART {
+      bind slot = SLOT0 + s * NPART + k - 1
+      if i < 0 {
+        audio_tone(slot, 0, 0, 0, 0, 220, 0)
+      } else {
+        bind x = H[H_X][i]
+        bind z = H[H_Z][i]
+        bind ms = host_ms(H, i)
+        bind fq = lat_hz(ms)
+        bind a = part_amp(k, H[H_N][i], C[C_REG][H[H_CI][i]]) * 0.045
+        bind wv = "sine"
+        bind w4 = 0
+        if ms == 0 - 1 {
+          # lost: drifts to the fog ring and hisses there
+          bind rb = atan2(x, z)
+          bind x = RMAX * 1.1 * sin(rb)
+          bind z = RMAX * 1.1 * cos(rb)
+          bind fq = 1800
+          bind wv = "noise"
+          bind a = 0
+          if k == 1 { bind a = 0.02 }
+        }
+        if ms == 0 - 2 { bind a = a * 0.3 }
+        if H[H_ALERT][i] >= ALERT_MIN { bind w4 = 3 }
+        if sel != "" {
+          if H[H_IP][i] == sel { bind a = a * 2.6 } else { bind a = a * 0.55 }
+        }
+        bind h0 = hash_str(H[H_IP][i])
+        bind jd = 0.002
+        if ms > 0 { bind jd = clamp(H[H_JIT][i] / ms * 0.03, 0.002, 0.03) }
+        bind rate = 0.12 + h0 * 0.4 + k * 0.07
+        bind ratio = part_ratio(k, H[H_KIND][i], H[H_ALERT][i])
+        if wv == "noise" { bind ratio = 1 }
+        audio_tone(slot, x - lx, snd_y(H, i), z - lz, w4, fq * ratio, a * gain, rate, jd, wv)
+      }
+      bind k = k + 1
+    }
+    bind s = s + 1
+  }
+  return 0
+}
+
+# a packet reached the host: a tiny bright tick at the pillar
+fn snd_tick(x, y, z, ms, loud) {
+  audio_sfx(x, y, z, 0, min(5200, lat_hz(ms) * 6), 0.07 * loud, 0.018, "square")
+  return 0
+}
+# the reply landed home: a soft wooden tock, pitched like the host it came from
+fn snd_tock(ms, loud) {
+  audio_sfx(0, 0 - 0.3, 0, 0, clamp(lat_hz(ms), 140, 520), 0.16 * loud, 0.07, "sine")
+  return 0
+}
+# a host's first reply: a wind chime at its pillar, two octaves over its voice
+fn snd_arrive(H, i, loud) {
+  bind ms = host_ms(H, i)
+  audio_chime(H[H_X][i], snd_y(H, i), H[H_Z][i], min(4200, lat_hz(ms) * 2), 0.12 * loud, 2.6, 0)
+  return 0
+}
+# a new alert: two low bells a tritone apart, ringing from the host
+fn snd_alert(H, i, loud) {
+  bind y = snd_y(H, i)
+  audio_chime(H[H_X][i], y, H[H_Z][i], 196, 0.24 * loud, 4.5, 1)
+  audio_chime(H[H_X][i], y, H[H_Z][i], 277.2, 0.17 * loud, 4, 1)
+  return 0
+}
+# selecting a host: a singing bowl at its pillar, pitched by its latency
+fn snd_select(H, i, loud) {
+  bind ms = host_ms(H, i)
+  bind fq = 330
+  if ms > 0 { bind fq = clamp(lat_hz(ms), 180, 900) }
+  audio_chime(H[H_X][i], snd_y(H, i), H[H_Z][i], fq, 0.18 * loud, 5, 2)
+  return 0
+}
+
+# ── drawing helpers ──────────────────────────────────────────────────────────
+fn tx(f, x, y, px, s) {
+  if f >= 0 { font_text_fill(f, x, y, px, s) } else { ui_text(x, y, px * 0.8, s) }
+}
+
+fn tw(f, px, s) {
+  if f >= 0 { return font_width(f, px, s) }
+  len(s) * px * 0.55
+}
+
+fn panel(x, y, w, h) {
+  set_alpha(0.82)
+  grad_rect(x, y, w, h, 12, 16, 34, 5, 7, 18, 1)
+  set_alpha(1)
+  set_color(60, 80, 130)
+  draw_line(x, y, x + w, y)
+  draw_line(x, y + h, x + w, y + h)
+  draw_line(x, y, x, y + h)
+  draw_line(x + w, y, x + w, y + h)
+}
+
+fn rect(x, y, w, h) {
+  triangle(x, y, x + w, y, x + w, y + h)
+  triangle(x, y, x + w, y + h, x, y + h)
+}
+
+fn ring3d(r, y, segs) {
+  bind i = 0
+  while i < segs {
+    bind a0 = i * 6.283185 / segs
+    bind a1 = (i + 1) * 6.283185 / segs
+    draw_line_3d(r * sin(a0), y, r * cos(a0), r * sin(a1), y, r * cos(a1))
+    bind i = i + 1
+  }
+}
+
+fn arc_point(x0, z0, x1, z1, t, lift) {
+  bind d = hypot(x1 - x0, z1 - z0)
+  bind h = (0.5 + 0.13 * d) * lift
+  return [x0 + (x1 - x0) * t, 0 - 0.25 - h * 4 * t * (1 - t), z0 + (z1 - z0) * t]
+}
+
+fn draw_arc3d(x0, z0, x1, z1, lift, segs) {
+  bind i = 0
+  bind p = arc_point(x0, z0, x1, z1, 0, lift)
+  while i < segs {
+    bind q = arc_point(x0, z0, x1, z1, (i + 1) / segs, lift)
+    draw_line_3d(p[0], p[1], p[2], q[0], q[1], q[2])
+    bind p = q
+    bind i = i + 1
+  }
+}
+
+# ── Wi-Fi layer ──────────────────────────────────────────────────────────────
+# One row per access point (BSSID) from `netsh wlan show networks mode=bssid`.
+bind W_SSID = 0
+bind W_BSSID = 1
+bind W_SIG = 2
+bind W_BAND = 3
+bind W_CH = 4
+bind W_RADIO = 5
+bind W_AUTH = 6
+bind W_STA = 7
+bind W_UTIL = 8
+bind W_NF = 9
+bind WMAX = 20
+bind WIFI_BLOCK = "wifi_block.txt"
+
+# text after the first ":" of a netsh "Key : value" line
+fn wifi_val(line) {
+  bind c = str_find(line, ":")
+  if c < 0 { return "" }
+  trim(substr(line, c + 1, str_len(line) - c - 1))
+}
+
+fn wifi_name(ssid) {
+  if ssid == "" { return "(hidden)" }
+  ssid
+}
+
+fn parse_wifi(text) {
+  bind WF = empty_lists(W_NF)
+  if text == () { return WF }
+  bind lines = split(text, "\n")
+  bind cur_ssid = ""
+  bind cur_auth = ""
+  bind i = 0
+  while i < len(lines) {
+    bind t = trim(lines[i])
+    bind last = len(WF[W_SSID]) - 1
+    if starts_with(t, "SSID ") {
+      bind cur_ssid = wifi_val(t)
+      bind cur_auth = ""
+    }
+    if starts_with(t, "Authentication") { bind cur_auth = wifi_val(t) }
+    if starts_with(t, "BSSID ") {
+      bind WF = list_set(WF, W_SSID, list_push(WF[W_SSID], cur_ssid))
+      bind WF = list_set(WF, W_BSSID, list_push(WF[W_BSSID], str_lower(wifi_val(t))))
+      bind WF = list_set(WF, W_SIG, list_push(WF[W_SIG], 0))
+      bind WF = list_set(WF, W_BAND, list_push(WF[W_BAND], "2.4"))
+      bind WF = list_set(WF, W_CH, list_push(WF[W_CH], 0))
+      bind WF = list_set(WF, W_RADIO, list_push(WF[W_RADIO], ""))
+      bind WF = list_set(WF, W_AUTH, list_push(WF[W_AUTH], cur_auth))
+      bind WF = list_set(WF, W_STA, list_push(WF[W_STA], 0 - 1))
+      bind WF = list_set(WF, W_UTIL, list_push(WF[W_UTIL], 0 - 1))
+    }
+    if last >= 0 {
+      if starts_with(t, "Signal") { bind WF = hset(WF, W_SIG, last, to_number(trim(str_replace(wifi_val(t), "%", "")))) }
+      if starts_with(t, "Radio type") { bind WF = hset(WF, W_RADIO, last, wifi_val(t)) }
+      if starts_with(t, "Channel Utilization") {
+        bind v = wifi_val(t)
+        bind p0 = str_find(v, "(")
+        bind p1 = str_find(v, "%")
+        if p0 >= 0 { if p1 > p0 { bind WF = hset(WF, W_UTIL, last, to_number(trim(substr(v, p0 + 1, p1 - p0 - 1)))) } }
+      } else {
+        if starts_with(t, "Channel") { bind WF = hset(WF, W_CH, last, to_number(wifi_val(t))) }
+      }
+      if starts_with(t, "Connected Stations") { bind WF = hset(WF, W_STA, last, to_number(wifi_val(t))) }
+      if starts_with(t, "Band") {
+        bind bv = wifi_val(t)
+        if starts_with(bv, "5") { bind WF = hset(WF, W_BAND, last, "5") }
+        if starts_with(bv, "6") { bind WF = hset(WF, W_BAND, last, "6") }
+      }
+    }
+    bind i = i + 1
+  }
+  WF
+}
+
+# `netsh wlan show interfaces` -> [ssid, bssid] of the network you're on ("" if none)
+fn parse_wifi_link(text) {
+  bind out = ["", ""]
+  if text == () { return out }
+  bind lines = split(text, "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind t = trim(lines[i])
+    if starts_with(t, "SSID") { bind out = list_set(out, 0, wifi_val(t)) }
+    if starts_with(t, "AP BSSID") { bind out = list_set(out, 1, str_lower(wifi_val(t))) }
+    if starts_with(t, "State") {
+      if wifi_val(t) != "connected" { return ["", ""] }
+    }
+    bind i = i + 1
+  }
+  out
+}
+
+# blocklist: one SSID per line, case-insensitive, "#" comments
+fn load_wifi_block(path) {
+  bind out = list_new()
+  if !file_exists(path) { return out }
+  bind lines = split(read_file(path), "\n")
+  bind i = 0
+  while i < len(lines) {
+    bind l0 = trim(lines[i])
+    if l0 != "" { if !starts_with(l0, "#") { bind out = list_push(out, l0) } }
+    bind i = i + 1
+  }
+  out
+}
+
+fn wb_find(WB, ssid) {
+  bind nm = str_lower(wifi_name(ssid))
+  bind i = 0
+  while i < len(WB) {
+    if str_lower(WB[i]) == nm { return i }
+    bind i = i + 1
+  }
+  0 - 1
+}
+
+fn save_wifi_block(path, WB) {
+  bind txt = "# IPLing Wi-Fi blocklist: one SSID per line (case-insensitive).\n# Blocked networks are greyed out on the Wi-Fi tab and don't count toward\n# channel interference or the best-channel pick. Toggle with K in the app.\n# Use (hidden) for networks that don't broadcast a name.\n"
+  bind i = 0
+  while i < len(WB) {
+    bind txt = txt + WB[i] + "\n"
+    bind i = i + 1
+  }
+  write_file(path, txt)
+}
+
+fn wb_toggle(WB, ssid) {
+  bind k = wb_find(WB, ssid)
+  bind out = list_new()
+  bind i = 0
+  while i < len(WB) {
+    if i != k { bind out = list_push(out, WB[i]) }
+    bind i = i + 1
+  }
+  if k < 0 { bind out = list_push(out, wifi_name(ssid)) }
+  out
+}
+
+# signal % -> rough distance in metres (log-distance path loss, n = 3)
+fn wifi_meters(pct, wband) {
+  bind dbm = pct / 2 - 100
+  bind p0 = 0 - 40
+  if wband == "5" { bind p0 = 0 - 46 }
+  if wband == "6" { bind p0 = 0 - 48 }
+  clamp(pow(10, (p0 - dbm) / 30), 0.5, 200)
+}
+
+fn wring(cx, cz, r, y, segs) {
+  bind i = 0
+  while i < segs {
+    bind a0 = i * 6.283185 / segs
+    bind a1 = (i + 1) * 6.283185 / segs
+    draw_line_3d(cx + r * sin(a0), y, cz + r * cos(a0), cx + r * sin(a1), y, cz + r * cos(a1))
+    bind i = i + 1
+  }
+}
+
+fn wifi_radius(m) { 2.2 + (WMAX - 2.2) * ln(1 + m) / ln(1 + 200) }
+
+fn wifi_rgb(wband) {
+  if wband == "5" { return [80, 220, 255] }
+  if wband == "6" { return [190, 130, 255] }
+  return [255, 170, 60]
+}
+
+# 80 MHz block a 5/6 GHz channel falls in (wide channels share it)
+fn ch_group(wband, ch) {
+  if wband == "6" { return 1000 + floor((ch - 1) / 16) }
+  if ch >= 149 { return 500 + floor((ch - 149) / 16) }
+  floor((ch - 36) / 16)
+}
+
+# 0..1: how much a transmitter on (b2, c2) lands on (b1, c1)
+fn wifi_overlap(b1, c1, b2, c2) {
+  if b1 != b2 { return 0 }
+  if b1 == "2.4" { return max(0, 1 - abs(c1 - c2) / 5) }
+  if ch_group(b1, c1) == ch_group(b2, c2) { return 1 }
+  0
+}
+
+# airtime pressure an AP puts on a channel (strong neighbours count most)
+fn wifi_press(WF, i, wband, ch) {
+  bind s = WF[W_SIG][i] / 100
+  wifi_overlap(wband, ch, WF[W_BAND][i], WF[W_CH][i]) * s * s
+}
+
+# per-SSID summary: [names, best signal, bands, ap count, blocked, order, angle per AP row]
+fn wifi_layout(WF, WB, show_blocked) {
+  bind names = list_new()
+  bind best = list_new()
+  bind bands = list_new()
+  bind cnt = list_new()
+  bind blk = list_new()
+  bind n = len(WF[W_SSID])
+  bind i = 0
+  while i < n {
+    bind nm = wifi_name(WF[W_SSID][i])
+    bind k = idx_of(names, nm)
+    if k < 0 {
+      bind names = list_push(names, nm)
+      bind best = list_push(best, 0)
+      bind bands = list_push(bands, " ")
+      bind cnt = list_push(cnt, 0)
+      bind blk = list_push(blk, if wb_find(WB, WF[W_SSID][i]) >= 0 { 1 } else { 0 })
+      bind k = len(names) - 1
+    }
+    bind best = list_set(best, k, max(best[k], WF[W_SIG][i]))
+    bind cnt = list_set(cnt, k, cnt[k] + 1)
+    bind bb = WF[W_BAND][i] + " "
+    if !str_contains(bands[k], " " + bb) { bind bands = list_set(bands, k, bands[k] + bb) }
+    bind i = i + 1
+  }
+  # strongest first, blocked ones last
+  bind order = list_new()
+  bind keys = list_new()
+  bind i = 0
+  while i < len(names) {
+    bind key = 0 - best[i] + blk[i] * 1000 + i * 0.001
+    bind j = len(order)
+    bind order = list_push(order, i)
+    bind keys = list_push(keys, key)
+    while j > 0 {
+      if keys[j - 1] > key {
+        bind order = list_set(order, j, order[j - 1])
+        bind keys = list_set(keys, j, keys[j - 1])
+        bind order = list_set(order, j - 1, i)
+        bind keys = list_set(keys, j - 1, key)
+        bind j = j - 1
+      } else {
+        bind j = 0
+      }
+    }
+    bind i = i + 1
+  }
+  # each visible SSID gets a sector; its access points spread inside it
+  bind vis = list_new()
+  bind q = 0
+  while q < len(order) {
+    if show_blocked { bind vis = list_push(vis, order[q]) } else {
+      if blk[order[q]] == 0 { bind vis = list_push(vis, order[q]) }
+    }
+    bind q = q + 1
+  }
+  bind nv = max(1, len(vis))
+  bind ang = list_new()
+  bind seen = zeros(len(names))
+  bind i = 0
+  while i < n {
+    bind k = idx_of(names, wifi_name(WF[W_SSID][i]))
+    bind slot = idx_of(vis, k)
+    bind a = 0 - 99
+    if slot >= 0 {
+      bind sw = 6.283185 / nv
+      bind a = slot * sw + sw * (seen[k] + 0.5) / cnt[k]
+      bind seen = list_set(seen, k, seen[k] + 1)
+    }
+    bind ang = list_push(ang, a)
+    bind i = i + 1
+  }
+  return [names, best, bands, cnt, blk, order, ang]
+}
+
+# ── main ─────────────────────────────────────────────────────────────────────
+bind start = do {
+  make_dir(CACHE)
+  bind R = load_regions()
+  bind C = load_countries(R)
+
+  # home country: --home XX, else the Windows time zone
+  bind tzname = ""
+  remove_file(CACHE + "/tz.log")
+  run_process("tzutil", ["/g"], 5, CACHE + "/tz.log")
+  if file_exists(CACHE + "/tz.log") { bind tzname = trim(read_file(CACHE + "/tz.log")) }
+  bind homecc = str_upper(cli_arg("home", home_from_tz(C, tzname)))
+  bind home = idx_of(C[C_CC], homecc)
+  if home < 0 { bind home = 0 }
+  bind homerir = R[5][C[C_REG][home]]
+  println("IPLing: home = " + C[C_NAME][home] + " (tz: " + tzname + ")")
+
+  bind C = layout_countries(C, home)
+  println("IPLing: shaping the fictional coastlines...")
+  bind LAND = build_land(C, R)
+  bind NRUN = len(LAND) / 8
+  println("IPLing: " + NRUN + " land strips")
+
+  # label anchors per region (size-weighted mean of member countries)
+  bind RLX = list_new()
+  bind RLZ = list_new()
+  bind ri = 0
+  while ri < len(R[0]) {
+    bind sx = 0
+    bind sz = 0
+    bind sw = 0
+    bind ci = 0
+    while ci < len(C[C_CC]) {
+      if C[C_REG][ci] == ri {
+        if ci != home {
+          bind w = C[C_RR][ci] * C[C_RR][ci]
+          bind sx = sx + C[C_X][ci] * w
+          bind sz = sz + C[C_Z][ci] * w
+          bind sw = sw + w
+        }
+      }
+      bind ci = ci + 1
+    }
+    if sw > 0 {
+      bind sx = sx / sw
+      bind sz = sz / sw
+    }
+    bind RLX = list_push(RLX, sx)
+    bind RLZ = list_push(RLZ, sz)
+    bind ri = ri + 1
+  }
+
+  open_window(1440, 880, "IPLing Atlas - latency-space map of your connections", 1)
+  set_depth_test(1)
+  set_antialias(1)
+  bind f = font_load("../ling/assets/fonts/Rajdhani.ttf", 600)
+  if f < 0 { bind f = font_load("Rajdhani.ttf", 600) }
+  bind ft = font_load("../ling/assets/fonts/Orbitron.ttf", 700)
+  if ft < 0 { bind ft = f }
+
+  # state
+  bind H = empty_lists(H_NF)
+  bind ORD = list_new()
+  bind TP = list_new()
+  bind TN = list_new()
+  bind ns_id = 0 - 1
+  bind ns_t = 0 - 100
+  bind tl_id = 0 - 1
+  bind tl_t = 0 - 100
+  bind NSLOT = 8
+  bind PS_ID = [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1]
+  bind PS_IP = ["", "", "", "", "", "", "", ""]
+  bind rr_ptr = 0
+  bind total_conns = 0
+  # Wi-Fi: alternate `netsh wlan show networks` and `show interfaces`
+  bind wf_id = 0 - 1
+  bind wf_t = 0 - 100
+  bind wf_step = 0
+  bind WF = empty_lists(W_NF)
+  bind WLINK = ["", ""]
+  bind WB = load_wifi_block(WIFI_BLOCK)
+  if !file_exists(WIFI_BLOCK) { save_wifi_block(WIFI_BLOCK, WB) }
+  if len(WB) > 0 { println("IPLing: " + len(WB) + " Wi-Fi networks blocked") }
+  bind show_blocked = true
+  bind wsel = ""
+  bind WL = wifi_layout(WF, WB, show_blocked)
+
+  # background traceroutes (2 at a time) feed the triangulation
+  bind TS_ID = [0 - 1, 0 - 1]
+  bind TS_IP = ["", ""]
+  bind tr_ptr = 0
+  bind tr_force = ""
+  bind tr_view_t = 0
+  bind TRI = list_new()
+  bind TRM = list_new()
+  bind PD = list_new()
+  bind relax_ptr = 0
+  bind hlat = C[C_LAT][home]
+  bind hlon = C[C_LON][home]
+  bind LMR = load_landmarks("landmarks.txt", hlat, hlon)
+  if len(LMR) > 0 { println("IPLing: " + len(LMR) + " landmarks loaded") }
+
+  bind sel = ""
+  bind sort_mode = 0
+  bind labels = 0
+  bind auto_rot = false
+  bind show_help = true
+  bind view = to_number(cli_arg("view", "0"))
+  bind prev_view = 0 - 1
+  bind psel = ""
+  bind P = build_programs(H)
+  # baseline of "normal" remote IPs; the very first run learns quietly for 90 s
+  bind BL_PATH = CACHE + "/baseline.txt"
+  bind BL = load_baseline(BL_PATH)
+  bind learn_until = 0
+  if !file_exists(BL_PATH) { bind learn_until = 90 }
+  bind need_eval = false
+  bind T_IP = list_new()
+  bind T_A = list_new()
+  bind T_B = list_new()
+  bind T_SEV = list_new()
+  bind T_T0 = list_new()
+  bind alert_total = 0
+  bind yaw = 0
+  bind pitch = 0.92
+  bind dist = 46
+  bind tgx = 0
+  bind tgz = 0
+  bind gox = 0
+  bind goz = 0
+  bind flying = false
+  bind pmx = mouse_x()
+  bind pmy = mouse_y()
+  bind was_down = false
+  bind drag_px = 0
+  bind drag_ui = false
+  bind list_scroll = 0
+  bind last_t = time_now()
+  bind shot_at = to_number(cli_arg("shot", "0"))
+  bind sel = cli_arg("select", "")
+  # sound (ling-audio): --sound 0 starts muted, M toggles
+  bind snd_on = cli_arg("sound", "1") != "0"
+  bind VIP = ["", "", "", "", "", "", "", ""]
+  bind vip_t = 0 - 100
+  bind vip_sel = ""
+  bind snd_gain = 0
+  bind snd_ev = 0
+  # binaural HRTF (headphones): --hrtf 0 starts with plain stereo panning, J toggles
+  bind snd_hrtf = cli_arg("hrtf", "1") != "0"
+  if snd_hrtf { audio_hrtf(1) } else { audio_hrtf(0) }
+  # chime queue: [ip], [kind 0 arrive / 1 alert], read pointer, last strike
+  bind CQ_IP = list_new()
+  bind CQ_K = list_new()
+  bind cq_p = 0
+  bind cq_t = 0
+  bind snd_sel = sel
+  audio_volume(0.8)
+  audio_glide(60, 90)
+  audio_fx_reverb(0.22)
+
+  while window_is_open() {
+    bind now = time_now()
+    bind dt = min(0.1, now - last_t)
+    bind last_t = now
+    bind W = get_width()
+    bind HH = get_height()
+
+    # ── netstat (every 4 s, background) ──
+    if ns_id < 0 {
+      if now - ns_t > 4 {
+        remove_file(CACHE + "/netstat.log")
+        bind ns_id = proc_start("netstat", ["-n", "-o"], CACHE + "/netstat.log")
+        bind ns_t = now
+      }
+    } else {
+      if proc_poll(ns_id) != 0 - 2 {
+        bind rows = parse_netstat(read_file(CACHE + "/netstat.log"))
+        bind total_conns = len(rows)
+        bind H = merge_hosts(H, list_cat(LMR, rows))
+        bind PD = build_pd(H)
+        bind H = place_all(H, C, home, homerir, PD)
+        bind H = tag_procs(H, TP, TN)
+        bind ORD = sorted_order(H, C, sort_mode)
+        bind need_eval = true
+        bind ns_id = 0 - 1
+      }
+    }
+    # ── tasklist (every 15 s) ──
+    if tl_id < 0 {
+      if now - tl_t > 15 {
+        remove_file(CACHE + "/tasks.log")
+        bind tl_id = proc_start("tasklist", ["/fo", "csv", "/nh"], CACHE + "/tasks.log")
+        bind tl_t = now
+      }
+    } else {
+      if proc_poll(tl_id) != 0 - 2 {
+        bind tk = parse_tasklist(read_file(CACHE + "/tasks.log"))
+        bind TP = tk[0]
+        bind TN = tk[1]
+        bind H = tag_procs(H, TP, TN)
+        bind need_eval = true
+        bind tl_id = 0 - 1
+      }
+    }
+
+    # ── Wi-Fi scan (networks every ~5 s, then which one we're on) ──
+    if wf_id < 0 {
+      bind wgap = 5
+      if wf_step == 1 { bind wgap = 0.3 }
+      if now - wf_t > wgap {
+        bind wlog = CACHE + "/wifi" + wf_step + ".log"
+        remove_file(wlog)
+        if wf_step == 0 {
+          bind wf_id = proc_start("netsh", ["wlan", "show", "networks", "mode=bssid"], wlog)
+        } else {
+          bind wf_id = proc_start("netsh", ["wlan", "show", "interfaces"], wlog)
+        }
+        bind wf_t = now
+      }
+    } else {
+      if proc_poll(wf_id) != 0 - 2 {
+        bind wtxt0 = read_file(CACHE + "/wifi" + wf_step + ".log")
+        if wf_step == 0 { bind WF = parse_wifi(wtxt0) } else { bind WLINK = parse_wifi_link(wtxt0) }
+        bind WL = wifi_layout(WF, WB, show_blocked)
+        bind wf_step = 1 - wf_step
+        bind wf_id = 0 - 1
+      }
+    }
+
+    # ── ping scheduler: NSLOT pings in flight, each host every ~6 s ──
+    bind s = 0
+    bind replace = false
+    while s < NSLOT {
+      if PS_ID[s] >= 0 {
+        if proc_poll(PS_ID[s]) != 0 - 2 {
+          bind ms = parse_ping(read_file(CACHE + "/ping" + s + ".log"))
+          bind k = idx_of(H[H_IP], PS_IP[s])
+          if k >= 0 {
+            bind H = hset(H, H_SENT, k, H[H_SENT][k] + 1)
+            bind H = hset(H, H_PEND, k, 0)
+            bind H = hset(H, H_PTIME, k, now)
+            bind H = hset(H, H_LAST, k, ms)
+            bind hist = H[H_HIST][k]
+            bind hist = list_push(hist, ms)
+            if len(hist) > 30 {
+              bind h2 = list_new()
+              bind q = len(hist) - 30
+              while q < len(hist) {
+                bind h2 = list_push(h2, hist[q])
+                bind q = q + 1
+              }
+              bind hist = h2
+            }
+            bind H = hset(H, H_HIST, k, hist)
+            if ms >= 0 {
+              bind prevmin = H[H_MIN][k]
+              if H[H_OK][k] > 0 {
+                bind avg = H[H_SUM][k] / H[H_OK][k]
+                bind H = hset(H, H_JIT, k, H[H_JIT][k] * 0.8 + abs(ms - avg) * 0.2)
+              }
+              bind H = hset(H, H_OK, k, H[H_OK][k] + 1)
+              bind H = hset(H, H_SUM, k, H[H_SUM][k] + ms)
+              bind H = hset(H, H_MAX, k, max(H[H_MAX][k], ms))
+              if prevmin < 0 {
+                bind H = hset(H, H_MIN, k, ms)
+                bind replace = true
+                bind CQ_IP = list_push(CQ_IP, PS_IP[s])
+                bind CQ_K = list_push(CQ_K, 0)
+              } else {
+                if ms < prevmin {
+                  bind H = hset(H, H_MIN, k, ms)
+                  bind replace = true
+                }
+              }
+            }
+          }
+          bind PS_ID = list_set(PS_ID, s, 0 - 1)
+        }
+      }
+      if PS_ID[s] < 0 {
+        # find the next host due for a ping
+        bind n = len(H[H_IP])
+        bind tries = 0
+        bind found = 0 - 1
+        while tries < n {
+          bind c = (rr_ptr + tries) % n
+          if H[H_PEND][c] == 0 {
+            if now - H[H_PTIME][c] > 6 {
+              bind found = c
+              bind tries = n
+            }
+          }
+          bind tries = tries + 1
+        }
+        if found >= 0 {
+          bind rr_ptr = found + 1
+          bind lg = CACHE + "/ping" + s + ".log"
+          remove_file(lg)
+          bind pid = proc_start("ping", ["-n", "1", "-w", "1000", H[H_IP][found]], lg)
+          if pid >= 0 {
+            bind PS_ID = list_set(PS_ID, s, pid)
+            bind PS_IP = list_set(PS_IP, s, H[H_IP][found])
+            bind H = hset(H, H_PEND, found, 1)
+          }
+        }
+      }
+      bind s = s + 1
+    }
+    if replace {
+      bind PD = build_pd(H)
+      bind H = place_all(H, C, home, homerir, PD)
+      if sort_mode == 1 { bind ORD = sorted_order(H, C, sort_mode) }
+    }
+
+    # ── traceroutes: every host gets traced in the background ──
+    bind seli0 = idx_of(H[H_IP], sel)
+    bind ts = 0
+    while ts < 2 {
+      if TS_ID[ts] >= 0 {
+        if proc_poll(TS_ID[ts]) != 0 - 2 {
+          bind tt = parse_trace(read_file(CACHE + "/trace" + ts + ".log"))
+          bind k = idx_of(H[H_IP], TS_IP[ts])
+          if k >= 0 {
+            bind H = hset(H, H_PATH, k, tt[0])
+            bind H = hset(H, H_PMS, k, tt[1])
+            bind H = hset(H, H_TRT, k, now)
+            bind PD = build_pd(H)
+            bind H = place_all(H, C, home, homerir, PD)
+          }
+          bind TS_ID = list_set(TS_ID, ts, 0 - 1)
+          bind TS_IP = list_set(TS_IP, ts, "")
+        }
+      }
+      if TS_ID[ts] < 0 {
+        bind n = len(H[H_IP])
+        bind found = 0 - 1
+        if tr_force != "" {
+          bind found = idx_of(H[H_IP], tr_force)
+          bind tr_force = ""
+        }
+        if found < 0 {
+          bind tries = 0
+          while tries < n {
+            bind c = (tr_ptr + tries) % n
+            if H[H_KIND][c] != 1 {
+              if now - H[H_TRT][c] > 300 {
+                if H[H_IP][c] != TS_IP[1 - ts] {
+                  bind found = c
+                  bind tries = n
+                }
+              }
+            }
+            bind tries = tries + 1
+          }
+          if found >= 0 { bind tr_ptr = found + 1 }
+        }
+        if found >= 0 {
+          bind lg = CACHE + "/trace" + ts + ".log"
+          remove_file(lg)
+          bind tid = proc_start("tracert", ["-d", "-h", "20", "-w", "350", H[H_IP][found]], lg)
+          if tid >= 0 {
+            bind TS_ID = list_set(TS_ID, ts, tid)
+            bind TS_IP = list_set(TS_IP, ts, H[H_IP][found])
+            bind H = hset(H, H_TRT, found, now)
+          }
+        }
+      }
+      bind ts = ts + 1
+    }
+    # the selected host's route: live while tracing, stored afterwards
+    bind tracing_sel = false
+    if sel != "" {
+      bind tsl = idx_of(TS_IP, sel)
+      if tsl >= 0 {
+        bind tracing_sel = true
+        if now - tr_view_t > 0.4 {
+          bind tv = parse_trace(read_file(CACHE + "/trace" + tsl + ".log"))
+          bind TRI = tv[0]
+          bind TRM = tv[1]
+          bind tr_view_t = now
+        }
+      } else {
+        if seli0 >= 0 {
+          bind TRI = H[H_PATH][seli0]
+          bind TRM = H[H_PMS][seli0]
+        }
+      }
+    }
+
+    # ── triangulation: relax a few bearings per frame ──
+    bind nH = len(H[H_IP])
+    if len(PD) == nH * nH {
+      bind rx = 0
+      while rx < min(nH, 12) {
+        bind ri2 = relax_ptr % nH
+        if peers_of(PD, nH, ri2) > 0 {
+          bind H = hset(H, H_TH, ri2, relax_host(H, PD, nH, ri2))
+          bind H = set_pos(H, C, ri2, H[H_CI][ri2])
+        }
+        bind relax_ptr = relax_ptr + 1
+        bind rx = rx + 1
+      }
+    }
+
+    # ── new / suspicious IP watch ──
+    if need_eval {
+      if len(TP) > 0 {
+        bind learning = now < learn_until
+        bind dirty = false
+        bind ei = 0
+        while ei < len(H[H_IP]) {
+          bind eip = H[H_IP][ei]
+          if H[H_KIND][ei] != 2 {
+            if !bl_has(BL[0], eip) {
+              if !learning {
+                bind sus = suspicion(BL, H, ei)
+                if sus[0] >= ALERT_MIN {
+                  if H[H_ALERT][ei] < ALERT_MIN {
+                    bind CQ_IP = list_push(CQ_IP, eip)
+                    bind CQ_K = list_push(CQ_K, 1)
+                  }
+                }
+                bind H = hset(H, H_ALERT, ei, sus[0])
+                bind H = hset(H, H_WHY, ei, sus[1])
+                if sus[0] >= ALERT_MIN {
+                  bind alert_total = alert_total + 1
+                  bind cn0 = C[C_NAME][H[H_CI][ei]]
+                  if H[H_KIND][ei] == 1 { bind cn0 = "your local network" }
+                  bind dir = "->  "
+                  if H[H_INB][ei] == 1 { bind dir = "<- INBOUND  " }
+                  bind T_IP = list_push(T_IP, eip)
+                  bind T_A = list_push(T_A, H[H_PROC][ei] + "  " + dir + eip + "   " + cn0)
+                  bind T_B = list_push(T_B, sus[1])
+                  bind T_SEV = list_push(T_SEV, sus[0])
+                  bind T_T0 = list_push(T_T0, now)
+                  bind logline = str(floor(epoch_now())) + "  score " + sus[0] + "  " + H[H_PROC][ei] + "  " + eip + "  ports " + trim(H[H_PORTS][ei]) + "  " + sus[1] + "\n"
+                  bind old_log = ""
+                  if file_exists(CACHE + "/alerts.log") { bind old_log = read_file(CACHE + "/alerts.log") }
+                  write_file(CACHE + "/alerts.log", old_log + logline)
+                  print("ALERT " + logline)
+                }
+              }
+              bind fp = trim(H[H_PORTS][ei]) + " "
+              bind BL = bl_add(BL, eip, H[H_PROC][ei], substr(fp, 0, str_find(fp, " ")), H[H_RIR][ei], true)
+              bind dirty = true
+            }
+          }
+          bind ei = ei + 1
+        }
+        if dirty { write_file(BL_PATH, BL[5]) }
+        bind need_eval = false
+      }
+      bind P = build_programs(H)
+    }
+    if key_pressed("x") {
+      bind T_IP = list_new()
+      bind T_A = list_new()
+      bind T_B = list_new()
+      bind T_SEV = list_new()
+      bind T_T0 = list_new()
+    }
+    if key_pressed("1") { bind view = 0 }
+    if key_pressed("2") { bind view = 1 }
+    if key_pressed("3") { bind view = 2 }
+    if key_pressed("p") { bind view = (view + 1) % 3 }
+    # Wi-Fi tab keys: TAB/N/B select, K block/unblock, V show/hide blocked
+    if view == 2 {
+      bind wvis = list_new()
+      bind wo = 0
+      while wo < len(WL[5]) {
+        bind wk = WL[5][wo]
+        if show_blocked { bind wvis = list_push(wvis, WL[0][wk]) } else {
+          if WL[4][wk] == 0 { bind wvis = list_push(wvis, WL[0][wk]) }
+        }
+        bind wo = wo + 1
+      }
+      if len(wvis) > 0 {
+        bind wstep = 0
+        if key_pressed("tab") { bind wstep = 1 }
+        if key_pressed("n") { bind wstep = 1 }
+        if key_pressed("b") { bind wstep = 0 - 1 }
+        if wstep != 0 {
+          bind wc = idx_of(wvis, wsel)
+          if wc < 0 { if wstep < 0 { bind wc = 0 } }
+          bind wsel = wvis[(wc + wstep + len(wvis)) % len(wvis)]
+        }
+      }
+      if key_pressed("k") {
+        if wsel != "" {
+          bind wraw = wsel
+          if wsel == "(hidden)" { bind wraw = "" }
+          bind WB = wb_toggle(WB, wraw)
+          save_wifi_block(WIFI_BLOCK, WB)
+          bind WL = wifi_layout(WF, WB, show_blocked)
+        }
+      }
+      if key_pressed("v") {
+        bind show_blocked = !show_blocked
+        bind WL = wifi_layout(WF, WB, show_blocked)
+      }
+    }
+    # program selection keys (Programs tab)
+    if view == 1 {
+      bind npg = len(P[P_ORD])
+      if npg > 0 {
+        bind pstep = 0
+        if key_pressed("tab") { bind pstep = 1 }
+        if key_pressed("n") { bind pstep = 1 }
+        if key_pressed("b") { bind pstep = 0 - 1 }
+        if pstep != 0 {
+          bind pc = 0 - 1
+          bind pq = 0
+          while pq < npg {
+            if P[P_NAME][P[P_ORD][pq]] == psel { bind pc = pq }
+            bind pq = pq + 1
+          }
+          bind pc = (pc + pstep + npg) % npg
+          bind psel = P[P_NAME][P[P_ORD][pc]]
+        }
+      }
+    }
+
+    # ── input ──
+    bind mx = mouse_x()
+    bind my = mouse_y()
+    bind mdx = mx - pmx
+    bind mdy = my - pmy
+    bind pmx = mx
+    bind pmy = my
+    bind list_x = W - 392
+    bind in_list = false
+    if mx > list_x { if my < HH - 40 { bind in_list = true } }
+    bind down = mouse_down()
+    bind clicked = false
+    if down {
+      if !was_down {
+        bind drag_px = 0
+        bind drag_ui = in_list
+      }
+      bind drag_px = drag_px + abs(mdx) + abs(mdy)
+      if !drag_ui {
+        bind yaw = yaw + mdx * 0.006
+        bind pitch = clamp(pitch + mdy * 0.004, 0.2, 1.5)
+      }
+    } else {
+      if was_down {
+        if drag_px < 5 { bind clicked = true }
+      }
+    }
+    bind was_down = down
+    if mouse_down_right() {
+      bind k2 = dist * 0.0018
+      bind tgx = tgx - (mdx * cos(yaw) - mdy * sin(yaw)) * k2
+      bind tgz = tgz + (mdx * sin(yaw) + mdy * cos(yaw)) * k2
+      bind flying = false
+    }
+    bind wheel = mouse_scroll()
+    if wheel != 0 {
+      if in_list {
+        bind list_scroll = max(0, list_scroll - wheel * 3)
+      } else {
+        bind dist = clamp(dist * (1 - wheel * 0.1), 8, 90)
+      }
+    }
+    bind pan = dist * 0.02
+    if key_down("a") { bind tgx = tgx - pan * cos(yaw) }
+    if key_down("d") { bind tgx = tgx + pan * cos(yaw) }
+    if key_down("a") { bind tgz = tgz + pan * sin(yaw) }
+    if key_down("d") { bind tgz = tgz - pan * sin(yaw) }
+    if key_down("w") { bind tgx = tgx + pan * sin(yaw) }
+    if key_down("w") { bind tgz = tgz + pan * cos(yaw) }
+    if key_down("s") { bind tgx = tgx - pan * sin(yaw) }
+    if key_down("s") { bind tgz = tgz - pan * cos(yaw) }
+    if key_down("q") { bind yaw = yaw - 0.02 }
+    if key_down("e") { bind yaw = yaw + 0.02 }
+    if key_down("up") { bind pitch = clamp(pitch + 0.015, 0.2, 1.5) }
+    if key_down("down") { bind pitch = clamp(pitch - 0.015, 0.2, 1.5) }
+    if key_down("equals") { bind dist = max(8, dist * 0.98) }
+    if key_down("minus") { bind dist = min(90, dist * 1.02) }
+    if key_pressed("space") { bind auto_rot = !auto_rot }
+    if key_pressed("h") { bind show_help = !show_help }
+    if key_pressed("l") { bind labels = (labels + 1) % 3 }
+    if key_pressed("o") {
+      bind sort_mode = (sort_mode + 1) % 3
+      bind ORD = sorted_order(H, C, sort_mode)
+    }
+    if key_pressed("r") {
+      bind yaw = 0
+      bind pitch = 0.92
+      bind dist = 46
+      bind gox = 0
+      bind goz = 0
+      bind flying = true
+    }
+    if auto_rot { bind yaw = yaw + dt * 0.08 }
+
+    # keyboard selection
+    bind nsel = len(ORD)
+    if view != 0 { bind nsel = 0 }
+    if nsel > 0 {
+      bind cur = 0 - 1
+      bind q2 = 0
+      while q2 < nsel {
+        if H[H_IP][ORD[q2]] == sel { bind cur = q2 }
+        bind q2 = q2 + 1
+      }
+      bind step = 0
+      if key_pressed("tab") { bind step = 1 }
+      if key_pressed("n") { bind step = 1 }
+      if key_pressed("pagedown") { bind step = 1 }
+      if key_pressed("b") { bind step = 0 - 1 }
+      if key_pressed("pageup") { bind step = 0 - 1 }
+      if step != 0 {
+        bind cur = (cur + step + nsel) % nsel
+        bind sel = H[H_IP][ORD[cur]]
+        if cur < list_scroll { bind list_scroll = cur }
+        if cur > list_scroll + 20 { bind list_scroll = cur - 20 }
+      }
+    }
+
+    # each tab has its own comfortable zoom
+    if view != prev_view {
+      if view == 1 { bind dist = 64 } else { bind dist = 46 }
+      if view == 2 { bind dist = 44 }
+      bind tgx = 0
+      bind tgz = 0
+      bind list_scroll = 0
+      bind prev_view = view
+    }
+    # camera
+    if flying {
+      bind tgx = lerp(tgx, gox, min(1, dt * 4))
+      bind tgz = lerp(tgz, goz, min(1, dt * 4))
+      if hypot(tgx - gox, tgz - goz) < 0.05 { bind flying = false }
+    }
+    set_camera_pos(tgx, 0, tgz)
+    set_camera(cos(yaw), sin(yaw), cos(pitch), sin(pitch))
+    set_zdist(dist)
+    # ── sound: listener rides the camera pivot, voices follow the hosts ──
+    audio_listener(cos(yaw), sin(yaw), cos(pitch), sin(pitch))
+    if key_pressed("m") { bind snd_on = !snd_on }
+    if key_pressed("j") {
+      bind snd_hrtf = !snd_hrtf
+      if snd_hrtf { audio_hrtf(1) } else { audio_hrtf(0) }
+    }
+    bind snd_want = 0
+    if snd_on {
+      bind snd_want = 1
+      if view != 0 { bind snd_want = 0.35 }
+    }
+    bind snd_gain = lerp(snd_gain, snd_want, min(1, dt * 3))
+    if now - vip_t > 1 {
+      bind VIP = pick_voices(H, VIP, sel, tgx, tgz)
+      bind vip_t = now
+      bind vip_sel = sel
+    }
+    if sel != vip_sel {
+      bind VIP = pick_voices(H, VIP, sel, tgx, tgz)
+      bind vip_sel = sel
+    }
+    sound_voices(H, C, VIP, sel, tgx, tgz, snd_gain, total_conns)
+    # chimes: strike queued arrivals/alerts one at a time; a startup flood keeps only the latest 12
+    if len(CQ_IP) - cq_p > 12 { bind cq_p = len(CQ_IP) - 12 }
+    if cq_p < len(CQ_IP) {
+      if now - cq_t > 0.14 {
+        bind cqi = idx_of(H[H_IP], CQ_IP[cq_p])
+        if cqi >= 0 {
+          if snd_gain > 0.2 {
+            if CQ_K[cq_p] == 1 { snd_alert(H, cqi, snd_gain) } else { snd_arrive(H, cqi, snd_gain) }
+          }
+        }
+        bind cq_p = cq_p + 1
+        bind cq_t = now
+      }
+    }
+    if cq_p >= len(CQ_IP) {
+      if cq_p > 0 {
+        bind CQ_IP = list_new()
+        bind CQ_K = list_new()
+        bind cq_p = 0
+      }
+    }
+    if sel != snd_sel {
+      bind snd_sel = sel
+      if sel != "" {
+        bind ssi = idx_of(H[H_IP], sel)
+        if ssi >= 0 {
+          if snd_gain > 0.2 { snd_select(H, ssi, snd_gain) }
+        }
+      }
+    }
+    bind snd_ev = 0
+    # ── overlay hit-testing (tabs + alert pop-ups) before the views use the click ──
+    bind TV = list_new()
+    bind tvi = len(T_IP) - 1
+    while tvi >= 0 {
+      if T_IP[tvi] != "" {
+        if now - T_T0[tvi] < 25 {
+          if len(TV) < 3 { bind TV = list_push(TV, tvi) }
+        }
+      }
+      bind tvi = tvi - 1
+    }
+    bind tab_x = W / 2 - 225
+    bind toast_w = 560
+    bind toast_x = W / 2 - toast_w / 2
+    if clicked {
+      if my >= 12 {
+        if my < 44 {
+          if mx >= tab_x {
+            if mx < tab_x + 450 {
+              bind view = floor((mx - tab_x) / 150)
+              bind clicked = false
+            }
+          }
+        }
+      }
+    }
+    if clicked {
+      bind tvq = 0
+      while tvq < len(TV) {
+        bind ty = 52 + tvq * 76
+        if my >= ty {
+          if my < ty + 68 {
+            if mx >= toast_x {
+              if mx < toast_x + toast_w {
+                bind tidx = TV[tvq]
+                bind hk0 = idx_of(H[H_IP], T_IP[tidx])
+                if mx > toast_x + toast_w - 30 {
+                  bind T_IP = list_set(T_IP, tidx, "")
+                } else {
+                  if hk0 >= 0 {
+                    bind sel = T_IP[tidx]
+                    bind psel = H[H_PROC][hk0]
+                    bind gox = H[H_X][hk0]
+                    bind goz = H[H_Z][hk0]
+                    bind flying = true
+                    bind view = 0
+                  }
+                  bind T_IP = list_set(T_IP, tidx, "")
+                }
+                bind clicked = false
+              }
+            }
+          }
+        }
+        bind tvq = tvq + 1
+      }
+    }
+
+    if view == 0 {
+    # ── 3D scene ──
+    fill(4, 6, 14)
+    clear_lights()
+    add_light(-6, -20, -8, 1.0, 0.97, 0.9, 0.85, 0)
+    set_ambient(0.45)
+
+    # ocean disc
+    set_color(10, 22, 48)
+    bind oa = 0
+    while oa < 48 {
+      bind a0 = oa * 6.283185 / 48
+      bind a1 = (oa + 1) * 6.283185 / 48
+      bind ro = RMAX + 3
+      draw_triangle_3d(0, 0.05, 0, ro * sin(a1), 0.05, ro * cos(a1), ro * sin(a0), 0.05, ro * cos(a0))
+      bind oa = oa + 1
+    }
+
+    # land strips
+    bind li = 0
+    while li < NRUN {
+      bind b = li * 8
+      set_color(LAND[b + 4], LAND[b + 5], LAND[b + 6])
+      draw_quad_3d(LAND[b], 0 - 0.12, LAND[b + 2], LAND[b + 1], 0 - 0.12, LAND[b + 2], LAND[b + 1], 0 - 0.12, LAND[b + 3], LAND[b], 0 - 0.12, LAND[b + 3])
+      bind li = li + 1
+    }
+
+    # latency rings + bearing spokes
+    bind RINGS = [1, 5, 10, 25, 50, 100, 200, 400]
+    bind rg = 0
+    while rg < len(RINGS) {
+      bind rv = rtt_radius(RINGS[rg])
+      set_color(70, 110, 170)
+      ring3d(rv, 0 - 0.2, 72)
+      bind rg = rg + 1
+    }
+    set_color(140, 60, 90)
+    ring3d(RMAX * 1.1, 0 - 0.2, 96)
+    set_color(40, 60, 100)
+    bind sp = 0
+    while sp < 12 {
+      bind a = sp * 0.5235988
+      draw_line_3d(sin(a) * 0.8, 0 - 0.2, cos(a) * 0.8, sin(a) * RMAX, 0 - 0.2, cos(a) * RMAX)
+      bind sp = sp + 1
+    }
+
+    # home beacon
+    bind pulse = 0.5 + 0.5 * sin(now * 3)
+    set_color(255, 255, 255)
+    cylinder(0, 0 - 0.9, 0, 0.32, 0.8, 0.32, 0, 0, 0, 0, 10)
+    set_color(120, 230, 255)
+    torus(0, 0 - 0.2, 0, 0.9 + pulse * 0.6, 0.6, 0.9 + pulse * 0.6, 0, 0, 0, 1, 32, 6, 0.06)
+
+    # hosts: arcs, pillars, packets
+    bind nh = len(H[H_IP])
+    bind hi = 0
+    while hi < nh {
+      bind x = H[H_X][hi]
+      bind z = H[H_Z][hi]
+      bind mn = H[H_MIN][hi]
+      bind lastms = H[H_LAST][hi]
+      bind showms = mn
+      if H[H_OK][hi] == 0 {
+        bind showms = lastms
+        if H[H_SENT][hi] == 0 { bind showms = 0 - 2 }
+      }
+      if showms < 0 {
+        if showms == 0 - 1 {
+          # timed out: push to the fog ring along its bearing
+          bind rb = atan2(x, z)
+          bind x = RMAX * 1.1 * sin(rb)
+          bind z = RMAX * 1.1 * cos(rb)
+        }
+      }
+      bind col = lat_rgb(showms)
+      bind issel = H[H_IP][hi] == sel
+      set_color(col[0] * 0.55, col[1] * 0.55, col[2] * 0.55)
+      if issel { set_color(255, 255, 255) }
+      draw_arc3d(0, 0, x, z, 1, 14)
+      bind h = 0.5 + 0.55 * ln(1 + H[H_N][hi])
+      set_color(col[0], col[1], col[2])
+      if H[H_KIND][hi] == 2 {
+        set_color(255, 255, 255)
+        octahedron(x, 0 - 1.1, z, 0.45, 0.7, 0.45, 0, now, 0, 2)
+      } else {
+        prism(x, 0 - 0.12 - h / 2, z, 0.2, h / 2, 0.2, 0, 0, 0, 0, 6)
+      }
+      if issel {
+        set_color(255, 255, 255)
+        torus(x, 0 - 0.15, z, 0.6 + pulse * 0.3, 0.5, 0.6 + pulse * 0.3, 0, 0, 0, 1, 24, 6, 0.08)
+      }
+      if H[H_ALERT][hi] >= ALERT_MIN {
+        set_color(255, 60, 90)
+        torus(x, 0 - 0.15, z, 0.7 + pulse * 0.4, 0.5, 0.7 + pulse * 0.4, 0, 0, 0, 1, 24, 6, 0.08)
+      }
+      # a packet riding the arc; period scales with the latency
+      if showms >= 0 {
+        bind per = clamp(showms / 60, 0.5, 5)
+        bind ph = fract(now / per + hash_str(H[H_IP][hi]))
+        bind tt3 = 1 - abs(2 * ph - 1)
+        bind pp = arc_point(0, 0, x, z, tt3, 1)
+        tm_billboard(0 - 1, pp[0], pp[1], pp[2], 0.55, 0, pack(col[0], col[1], col[2]), 0.95, 1)
+        # tick when the packet reaches the host, tock when it lands back home
+        if snd_gain > 0.5 {
+          if snd_ev < 6 {
+            bind cy1 = now / per + hash_str(H[H_IP][hi])
+            bind cy0 = cy1 - dt / per
+            bind loud = 1
+            if sel != "" {
+              if issel { bind loud = 2.2 } else { bind loud = 0.45 }
+            }
+            if floor(cy1 + 0.5) != floor(cy0 + 0.5) {
+              snd_tick(x, 0 - 0.12 - h, z, showms, loud)
+              bind snd_ev = snd_ev + 1
+            }
+            if floor(cy1) != floor(cy0) {
+              if idx_of(VIP, H[H_IP][hi]) >= 0 {
+                snd_tock(showms, loud)
+                bind snd_ev = snd_ev + 1
+              }
+            }
+          }
+        }
+      }
+      bind hi = hi + 1
+    }
+
+    # traceroute overlay for the selected host
+    bind seli = idx_of(H[H_IP], sel)
+    if seli >= 0 {
+      if len(TRI) > 0 {
+        bind dx0 = H[H_X][seli]
+        bind dz0 = H[H_Z][seli]
+        bind db = atan2(dx0, dz0)
+        bind px = 0
+        bind pz = 0
+        bind th = 0
+        while th < len(TRI) {
+          bind hip = TRI[th]
+          bind hms = TRM[th]
+          bind hb = db
+          bind hr = hypot(px, pz) + 0.25
+          if hms >= 0 { bind hr = max(hypot(px, pz), rtt_radius(hms)) }
+          bind hx = hr * sin(hb)
+          bind hz = hr * cos(hb)
+          set_color(255, 255, 255)
+          draw_arc3d(px, pz, hx, hz, 0.6, 6)
+          bind hc = lat_rgb(hms)
+          set_color(hc[0], hc[1], hc[2])
+          octahedron(hx, 0 - 0.6, hz, 0.22, 0.22, 0.22, now, now * 0.7, 0, 2)
+          bind px = hx
+          bind pz = hz
+          bind th = th + 1
+        }
+      }
+    }
+    flush_3d()
+
+    # ── 2D labels pinned to 3D ──
+    # region names
+    bind rj = 0
+    while rj < len(R[0]) {
+      bind sp2 = project_3d(RLX[rj], 0 - 0.3, RLZ[rj])
+      if sp2[0] > 0 - 9000 {
+        if labels < 2 {
+          bind nm = str_upper(R[1][rj])
+          set_color(R[2][rj], R[3][rj], R[4][rj])
+          tx(ft, sp2[0] - tw(ft, 18, nm) / 2, sp2[1] - 10, 18, nm)
+        }
+      }
+      bind rj = rj + 1
+    }
+    # country names
+    if labels < 2 {
+      bind cj = 0
+      while cj < len(C[C_CC]) {
+        if C[C_RR][cj] > 1.1 {
+          bind sp3 = project_3d(C[C_X][cj], 0 - 0.15, C[C_Z][cj])
+          if sp3[0] > 0 - 9000 {
+            if sp3[0] < list_x {
+              bind cn = C[C_NAME][cj]
+              set_color(200, 210, 230)
+              tx(f, sp3[0] - tw(f, 14, cn) / 2, sp3[1] - 7, 14, cn)
+            }
+          }
+        }
+        bind cj = cj + 1
+      }
+    }
+    # latency ring labels
+    bind rk = 0
+    while rk < len(RINGS) {
+      bind sp4 = project_3d(0, 0 - 0.2, 0 - rtt_radius(RINGS[rk]))
+      if sp4[0] > 0 - 9000 {
+        set_color(110, 150, 210)
+        tx(f, sp4[0] + 3, sp4[1] - 2, 13, str(RINGS[rk]) + "ms")
+      }
+      bind rk = rk + 1
+    }
+    # home label
+    bind hp2 = project_3d(0, 0 - 1.9, 0)
+    if hp2[0] > 0 - 9000 {
+      set_color(255, 255, 255)
+      bind hl = "HOME - " + C[C_NAME][home]
+      tx(ft, hp2[0] - tw(ft, 15, hl) / 2, hp2[1] - 22, 15, hl)
+    }
+    # host labels + hover picking
+    bind hover = 0 - 1
+    bind hbest = 18
+    bind hj = 0
+    while hj < nh {
+      bind hh = 0.5 + 0.55 * ln(1 + H[H_N][hj])
+      bind sp5 = project_3d(H[H_X][hj], 0 - 0.12 - hh, H[H_Z][hj])
+      if sp5[0] > 0 - 9000 {
+        bind d5 = hypot(sp5[0] - mx, sp5[1] - my)
+        if d5 < hbest {
+          bind hbest = d5
+          bind hover = hj
+        }
+        bind issel2 = H[H_IP][hj] == sel
+        bind want_lab = labels == 1
+        if labels == 0 {
+          if H[H_N][hj] >= 2 { bind want_lab = true }
+          if H[H_KIND][hj] == 2 { bind want_lab = true }
+          if issel2 { bind want_lab = true }
+          if hj == hover { bind want_lab = true }
+        }
+        if want_lab {
+          if sp5[0] < list_x {
+            bind lab = fmt_ms(H[H_MIN][hj])
+            if H[H_OK][hj] == 0 { bind lab = fmt_ms(if H[H_SENT][hj] == 0 { 0 - 2 } else { H[H_LAST][hj] }) }
+            if H[H_KIND][hj] == 2 { bind lab = "@" + H[H_LBL][hj] + "  " + lab }
+            if issel2 { bind lab = H[H_IP][hj] + "  " + lab }
+            bind lc = lat_rgb(H[H_LAST][hj])
+            set_color(lc[0], lc[1], lc[2])
+            if issel2 { set_color(255, 255, 255) }
+            tx(f, sp5[0] + 6, sp5[1] - 14, 13, lab)
+          }
+        }
+      }
+      bind hj = hj + 1
+    }
+    if !in_list {
+      if hover >= 0 {
+        bind hsp = project_3d(H[H_X][hover], 0 - 0.5, H[H_Z][hover])
+        bind htxt = H[H_IP][hover] + "  " + C[C_NAME][H[H_CI][hover]]
+        bind hw = tw(f, 15, htxt) + 16
+        panel(mx + 14, my + 10, hw, 26)
+        set_color(255, 255, 255)
+        tx(f, mx + 22, my + 14, 15, htxt)
+        if clicked {
+          bind sel = H[H_IP][hover]
+        }
+      }
+    }
+
+    # ── HUD: title + totals ──
+    panel(16, 16, 380, 128)
+    set_color(120, 230, 255)
+    tx(ft, 30, 24, 24, "IPLING ATLAS")
+    set_color(150, 160, 190)
+    tx(f, 30, 56, 14, "latency-space map  |  radius = min ping  |  no outside lookups")
+    bind nok = 0
+    bind sumbest = 0
+    bind worst = 0
+    bind best = 99999
+    bind sent = 0
+    bind okc = 0
+    bind hk = 0
+    while hk < nh {
+      bind sent = sent + H[H_SENT][hk]
+      bind okc = okc + H[H_OK][hk]
+      if H[H_MIN][hk] >= 0 {
+        bind nok = nok + 1
+        bind sumbest = sumbest + H[H_MIN][hk]
+        bind worst = max(worst, H[H_MIN][hk])
+        bind best = min(best, H[H_MIN][hk])
+      }
+      bind hk = hk + 1
+    }
+    bind loss = 0
+    if sent > 0 { bind loss = round(100 * (sent - okc) / sent) }
+    set_color(230, 235, 250)
+    tx(f, 30, 78, 17, "HOSTS " + nh + "    CONNECTIONS " + total_conns + "    ANSWERING " + nok)
+    bind avgtxt = "--"
+    if nok > 0 { bind avgtxt = fmt_ms(sumbest / nok) + "   BEST " + fmt_ms(best) + "   FARTHEST " + fmt_ms(worst) }
+    tx(f, 30, 100, 17, "AVG " + avgtxt + "   LOSS " + loss + "%")
+    set_color(150, 160, 190)
+    tx(f, 30, 122, 14, "home: " + C[C_NAME][home] + " (" + R[1][C[C_REG][home]] + ")    registry " + homerir)
+
+    # ── HUD: host list ──
+    bind lh = HH - 60
+    panel(list_x, 16, 376, lh)
+    set_color(120, 230, 255)
+    bind sname = "connections"
+    if sort_mode == 1 { bind sname = "nearest" }
+    if sort_mode == 2 { bind sname = "region" }
+    tx(ft, list_x + 14, 24, 15, "HOSTS")
+    set_color(150, 160, 190)
+    tx(f, list_x + 100, 26, 14, "sorted by " + sname + "  [O]")
+    bind rowh = 22
+    bind maxrows = floor((lh - 56) / rowh)
+    bind list_scroll = clamp(list_scroll, 0, max(0, len(ORD) - maxrows))
+    bind rw = 0
+    while rw < maxrows {
+      bind oi = list_scroll + rw
+      if oi < len(ORD) {
+        bind k3 = ORD[oi]
+        if k3 < nh {
+          bind ry = 50 + rw * rowh
+          bind isss = H[H_IP][k3] == sel
+          if isss {
+            set_color(40, 60, 110)
+            rect(list_x + 4, ry - 2, 368, rowh)
+          }
+          if in_list {
+            if my >= ry - 2 {
+              if my < ry - 2 + rowh {
+                set_color(28, 38, 70)
+                if !isss { rect(list_x + 4, ry - 2, 368, rowh) }
+                if clicked {
+                  bind sel = H[H_IP][k3]
+                }
+              }
+            }
+          }
+          bind sm = H[H_MIN][k3]
+          if H[H_OK][k3] == 0 { bind sm = if H[H_SENT][k3] == 0 { 0 - 2 } else { 0 - 1 } }
+          bind c3 = lat_rgb(sm)
+          set_color(c3[0], c3[1], c3[2])
+          draw_disc(list_x + 16, ry + 9, 5)
+          if H[H_ALERT][k3] >= ALERT_MIN {
+            set_color(255, 70, 100)
+            draw_circle(list_x + 16, ry + 9, 8)
+          }
+          set_color(225, 230, 245)
+          tx(f, list_x + 28, ry, 15, short(H[H_IP][k3], 24))
+          bind ci3 = H[H_CI][k3]
+          bind rc = R[0]
+          bind rgi = C[C_REG][ci3]
+          set_color(R[2][rgi], R[3][rgi], R[4][rgi])
+          bind cname = C[C_NAME][ci3]
+          if H[H_KIND][k3] == 1 { bind cname = "local net" }
+          tx(f, list_x + 196, ry, 14, short(cname, 12))
+          set_color(c3[0], c3[1], c3[2])
+          tx(f, list_x + 286, ry, 14, fmt_ms(sm))
+          set_color(140, 150, 180)
+          tx(f, list_x + 344, ry, 14, "x" + H[H_N][k3])
+        }
+      }
+      bind rw = rw + 1
+    }
+    if len(ORD) > maxrows {
+      set_color(140, 150, 180)
+      tx(f, list_x + 14, 16 + lh - 22, 13, "scroll for more  (" + list_scroll + "-" + min(len(ORD), list_scroll + maxrows) + " of " + len(ORD) + ")")
+    }
+
+    # ── HUD: legend ──
+    bind ly = HH - 150
+    panel(16, ly, 380, 106)
+    bind lg = 0
+    bind cnts = list_new()
+    while lg < len(R[0]) {
+      bind cnts = list_push(cnts, 0)
+      bind lg = lg + 1
+    }
+    bind hq = 0
+    while hq < nh {
+      bind rr2 = C[C_REG][H[H_CI][hq]]
+      bind cnts = list_set(cnts, rr2, cnts[rr2] + 1)
+      bind hq = hq + 1
+    }
+    bind lg = 0
+    while lg < len(R[0]) {
+      bind lx = 28 + (lg % 2) * 182
+      bind lyy = ly + 10 + floor(lg / 2) * 20
+      set_color(R[2][lg], R[3][lg], R[4][lg])
+      rect(lx, lyy + 3, 12, 12)
+      set_color(220, 225, 240)
+      tx(f, lx + 18, lyy, 15, R[1][lg] + "  " + cnts[lg])
+      bind lg = lg + 1
+    }
+    bind lat_ms = [5, 30, 70, 130, 220, 400, 0 - 1]
+    bind lat_lb = ["<10", "<40", "<90", "<160", "<260", "260+", "lost"]
+    bind lq = 0
+    while lq < 7 {
+      bind cc4 = lat_rgb(lat_ms[lq])
+      set_color(cc4[0], cc4[1], cc4[2])
+      draw_disc(32 + lq * 52, ly + 94, 5)
+      set_color(170, 180, 205)
+      tx(f, 40 + lq * 52, ly + 86, 13, lat_lb[lq])
+      bind lq = lq + 1
+    }
+
+    # ── HUD: selected host detail ──
+    if seli >= 0 {
+      bind dh = 214
+      bind ntr = len(TRI)
+      if ntr > 0 { bind dh = dh + 18 + min(ntr, 12) * 17 }
+      bind dy = 160
+      panel(16, dy, 380, dh)
+      bind ci5 = H[H_CI][seli]
+      bind rg5 = C[C_REG][ci5]
+      set_color(255, 255, 255)
+      tx(ft, 30, dy + 10, 17, short(H[H_IP][seli], 30))
+      set_color(R[2][rg5], R[3][rg5], R[4][rg5])
+      bind place_txt = C[C_NAME][ci5] + ", " + R[1][rg5]
+      if H[H_KIND][seli] == 1 { bind place_txt = "your local network" }
+      tx(f, 30, dy + 36, 16, place_txt)
+      set_color(150, 160, 190)
+      tx(f, 30, dy + 56, 13, "placed by: " + H[H_BASIS][seli])
+      bind pidx = idx_of(TP, H[H_PID][seli])
+      bind pname = "pid " + H[H_PID][seli]
+      if pidx >= 0 { bind pname = TN[pidx] + "  (pid " + H[H_PID][seli] + ")" }
+      set_color(220, 225, 240)
+      tx(f, 30, dy + 76, 15, "process  " + short(pname, 40))
+      tx(f, 30, dy + 95, 15, "ports  " + H[H_PORTS][seli] + "    conns " + H[H_N][seli] + "    " + H[H_STATE][seli])
+      bind avg5 = 0 - 1
+      if H[H_OK][seli] > 0 { bind avg5 = H[H_SUM][seli] / H[H_OK][seli] }
+      bind loss5 = 0
+      if H[H_SENT][seli] > 0 { bind loss5 = round(100 * (H[H_SENT][seli] - H[H_OK][seli]) / H[H_SENT][seli]) }
+      bind lc5 = lat_rgb(H[H_LAST][seli])
+      set_color(lc5[0], lc5[1], lc5[2])
+      tx(f, 30, dy + 116, 16, "ping " + fmt_ms(H[H_LAST][seli]) + "   min " + fmt_ms(H[H_MIN][seli]) + "   avg " + fmt_ms(avg5) + "   max " + fmt_ms(if H[H_OK][seli] > 0 { H[H_MAX][seli] } else { 0 - 1 }))
+      set_color(220, 225, 240)
+      tx(f, 30, dy + 136, 15, "jitter " + round(H[H_JIT][seli]) + "ms   loss " + loss5 + "%   sent " + H[H_SENT][seli])
+      # sparkline
+      bind hs = H[H_HIST][seli]
+      bind spx = 30
+      bind spy = dy + 160
+      set_color(30, 40, 70)
+      rect(spx, spy, 340, 36)
+      bind hmax = 10
+      bind q3 = 0
+      while q3 < len(hs) {
+        bind hmax = max(hmax, hs[q3])
+        bind q3 = q3 + 1
+      }
+      bind q3 = 0
+      while q3 < len(hs) {
+        bind v3 = hs[q3]
+        bind bx = spx + 4 + q3 * 11
+        if v3 >= 0 {
+          bind bh = max(2, 32 * v3 / hmax)
+          bind c6 = lat_rgb(v3)
+          set_color(c6[0], c6[1], c6[2])
+          rect(bx, spy + 34 - bh, 8, bh)
+        } else {
+          set_color(255, 60, 110)
+          rect(bx, spy + 2, 8, 3)
+        }
+        bind q3 = q3 + 1
+      }
+      set_color(150, 160, 190)
+      bind trs = "route queued for tracing   [T] trace now"
+      if tracing_sel { bind trs = "tracing route... " + ntr + " hops" } else {
+        if ntr > 0 { bind trs = "route: " + ntr + " hops, " + peers_of(PD, nH, seli) + " triangulation peers   [T] retrace" }
+      }
+      tx(f, 30, dy + 200, 14, trs)
+      bind tq = 0
+      while tq < min(ntr, 12) {
+        bind hy = dy + 222 + tq * 17
+        bind tc = lat_rgb(TRM[tq])
+        set_color(tc[0], tc[1], tc[2])
+        tx(f, 30, hy, 14, str(tq + 1))
+        set_color(220, 225, 240)
+        tx(f, 56, hy, 14, short(TRI[tq], 26))
+        set_color(tc[0], tc[1], tc[2])
+        tx(f, 250, hy, 14, fmt_ms(TRM[tq]))
+        bind tq = tq + 1
+      }
+      if ntr > 12 {
+        set_color(150, 160, 190)
+        tx(f, 300, dy + 222 + 11 * 17, 13, "+" + (ntr - 12) + " more")
+      }
+      if key_pressed("t") {
+        if !tracing_sel { bind tr_force = sel }
+      }
+      if key_pressed("f") {
+        bind gox = H[H_X][seli]
+        bind goz = H[H_Z][seli]
+        bind flying = true
+      }
+    }
+
+    }
+    # ════════════════ PROGRAMS TAB ════════════════
+    if view == 1 {
+      fill(4, 6, 14)
+      clear_lights()
+      add_light(-6, -20, -8, 1.0, 0.97, 0.9, 0.85, 0)
+      set_ambient(0.45)
+      bind ppulse = 0.5 + 0.5 * sin(now * 3)
+      bind outer = prog_radius(0 - 1)
+
+      # floor
+      set_color(8, 12, 28)
+      bind oa2 = 0
+      while oa2 < 48 {
+        bind b0 = oa2 * 6.283185 / 48
+        bind b1 = (oa2 + 1) * 6.283185 / 48
+        bind ro2 = outer + 2
+        draw_triangle_3d(0, 0.05, 0, ro2 * sin(b1), 0.05, ro2 * cos(b1), ro2 * sin(b0), 0.05, ro2 * cos(b0))
+        bind oa2 = oa2 + 1
+      }
+      bind PRINGS = [1, 10, 50, 100, 200, 400]
+      bind prg = 0
+      while prg < len(PRINGS) {
+        set_color(50, 80, 140)
+        ring3d(prog_radius(PRINGS[prg]), 0 - 0.05, 72)
+        bind prg = prg + 1
+      }
+      set_color(140, 60, 90)
+      ring3d(outer, 0 - 0.05, 96)
+
+      # home
+      set_color(255, 255, 255)
+      cylinder(0, 0 - 0.9, 0, 0.32, 0.8, 0.32, 0, 0, 0, 0, 10)
+
+      # program hubs + sector dividers
+      bind np2 = len(P[P_NAME])
+      bind pj = 0
+      while pj < np2 {
+        bind pname2 = P[P_NAME][pj]
+        bind pcol = prog_rgb(pname2)
+        bind pa0 = P[P_A0][pj]
+        bind pmid = (P[P_A0][pj] + P[P_A1][pj]) / 2
+        bind dimp = 1
+        if psel != "" { if psel != pname2 { bind dimp = 0.35 } }
+        set_color(pcol[0] * 0.25, pcol[1] * 0.25, pcol[2] * 0.25)
+        draw_line_3d(1.4 * sin(pa0), 0 - 0.06, 1.4 * cos(pa0), outer * sin(pa0), 0 - 0.06, outer * cos(pa0))
+        bind phx = PHUB * sin(pmid)
+        bind phz = PHUB * cos(pmid)
+        bind psz = 0.22 + 0.1 * ln(1 + P[P_CONN][pj])
+        set_color(pcol[0] * dimp, pcol[1] * dimp, pcol[2] * dimp)
+        draw_line_3d(0, 0 - 0.5, 0, phx, 0 - 0.6, phz)
+        sphere(phx, 0 - 0.6, phz, psz, psz, psz, 0, 0, 0, 0, 14, 10)
+        if psel == pname2 {
+          set_color(255, 255, 255)
+          torus(phx, 0 - 0.1, phz, psz + 0.4 + ppulse * 0.2, 0.5, psz + 0.4 + ppulse * 0.2, 0, 0, 0, 1, 24, 6, 0.08)
+        }
+        if P[P_ALERT][pj] > 0 {
+          set_color(255, 60, 90)
+          torus(phx, 0 - 0.1, phz, psz + 0.7 + ppulse * 0.4, 0.5, psz + 0.7 + ppulse * 0.4, 0, 0, 0, 1, 24, 6, 0.06)
+        }
+        bind pj = pj + 1
+      }
+
+      # hosts fanned out from their program, distance = ping
+      bind nh2 = len(H[H_IP])
+      bind PX = list_new()
+      bind PZ = list_new()
+      bind gi = 0
+      while gi < nh2 {
+        bind gk = idx_of(P[P_NAME], H[H_PROC][gi])
+        bind gx = 0
+        bind gz = 0
+        if gk >= 0 {
+          if gi < len(P[P_HA]) {
+            bind gms = H[H_MIN][gi]
+            if H[H_OK][gi] == 0 {
+              bind gms = 0 - 1
+              if H[H_SENT][gi] == 0 { bind gms = 0 - 2 }
+            }
+            bind gr = outer
+            if gms >= 0 { bind gr = prog_radius(gms) }
+            if gms == 0 - 2 { bind gr = (PHUB + outer) / 2 }
+            bind gang = P[P_HA][gi]
+            bind gx = gr * sin(gang)
+            bind gz = gr * cos(gang)
+            bind gmid = (P[P_A0][gk] + P[P_A1][gk]) / 2
+            bind ghx = PHUB * sin(gmid)
+            bind ghz = PHUB * cos(gmid)
+            bind gcol = prog_rgb(H[H_PROC][gi])
+            bind gdim = 1
+            if psel != "" { if psel != H[H_PROC][gi] { bind gdim = 0.3 } }
+            set_color(gcol[0] * 0.6 * gdim, gcol[1] * 0.6 * gdim, gcol[2] * 0.6 * gdim)
+            if H[H_IP][gi] == sel { set_color(255, 255, 255) }
+            draw_line_3d(ghx, 0 - 0.6, ghz, gx, 0 - 0.4, gz)
+            bind lcol = lat_rgb(gms)
+            set_color(lcol[0] * gdim, lcol[1] * gdim, lcol[2] * gdim)
+            bind gh = 0.4 + 0.45 * ln(1 + H[H_N][gi])
+            prism(gx, 0 - 0.05 - gh / 2, gz, 0.17, gh / 2, 0.17, 0, 0, 0, 0, 6)
+            if H[H_ALERT][gi] >= ALERT_MIN {
+              set_color(255, 60, 90)
+              torus(gx, 0 - 0.1, gz, 0.5 + ppulse * 0.35, 0.5, 0.5 + ppulse * 0.35, 0, 0, 0, 1, 20, 6, 0.08)
+            }
+            # packets: outbound flow hub -> host, inbound flow host -> hub
+            if gms >= 0 {
+              bind gper = clamp(gms / 60, 0.5, 5)
+              bind gph = fract(now / gper + hash_str(H[H_IP][gi]))
+              if H[H_INB][gi] == 1 { bind gph = 1 - gph }
+              bind gpx = ghx + (gx - ghx) * gph
+              bind gpz = ghz + (gz - ghz) * gph
+              tm_billboard(0 - 1, gpx, 0 - 0.5, gpz, 0.45, 0, pack(gcol[0] * gdim, gcol[1] * gdim, gcol[2] * gdim), 0.95, 1)
+            }
+          }
+        }
+        bind PX = list_push(PX, gx)
+        bind PZ = list_push(PZ, gz)
+        bind gi = gi + 1
+      }
+      flush_3d()
+
+      # latency ring labels
+      bind prk = 0
+      while prk < len(PRINGS) {
+        bind psp = project_3d(0, 0 - 0.05, 0 - prog_radius(PRINGS[prk]))
+        if psp[0] > 0 - 9000 {
+          set_color(100, 140, 200)
+          tx(f, psp[0] + 3, psp[1] - 2, 13, str(PRINGS[prk]) + "ms")
+        }
+        bind prk = prk + 1
+      }
+
+      # hub labels + picking
+      bind phover = ""
+      bind phbest = 22
+      bind pj = 0
+      while pj < np2 {
+        bind pname3 = P[P_NAME][pj]
+        bind pmid3 = (P[P_A0][pj] + P[P_A1][pj]) / 2
+        bind hsp2 = project_3d(PHUB * sin(pmid3), 0 - 0.6, PHUB * cos(pmid3))
+        if hsp2[0] > 0 - 9000 {
+          bind dh2 = hypot(hsp2[0] - mx, hsp2[1] - my)
+          if dh2 < phbest {
+            bind phbest = dh2
+            bind phover = pname3
+          }
+          if hsp2[0] < list_x {
+            bind pcol3 = prog_rgb(pname3)
+            set_color(pcol3[0], pcol3[1], pcol3[2])
+            if psel != "" { if psel != pname3 { set_color(pcol3[0] * 0.5, pcol3[1] * 0.5, pcol3[2] * 0.5) } }
+            bind plab = str_replace(pname3, ".exe", "")
+            tx(f, hsp2[0] - tw(f, 15, plab) / 2, hsp2[1] - 30, 15, plab)
+          }
+        }
+        bind pj = pj + 1
+      }
+      # host labels + picking
+      bind ghover = 0 - 1
+      bind ghbest = 14
+      bind gj = 0
+      while gj < nh2 {
+        if gj < len(PX) {
+          bind gsp = project_3d(PX[gj], 0 - 0.6, PZ[gj])
+          if gsp[0] > 0 - 9000 {
+            bind dg = hypot(gsp[0] - mx, gsp[1] - my)
+            if dg < ghbest {
+              bind ghbest = dg
+              bind ghover = gj
+            }
+            bind showlab = false
+            if psel == H[H_PROC][gj] { bind showlab = true }
+            if H[H_ALERT][gj] >= ALERT_MIN { bind showlab = true }
+            if labels == 1 { bind showlab = true }
+            if labels == 2 { bind showlab = false }
+            if showlab {
+              if gsp[0] < list_x {
+                bind gl = H[H_IP][gj] + "  " + fmt_ms(H[H_MIN][gj])
+                if H[H_INB][gj] == 1 { bind gl = "IN " + gl }
+                bind lc2 = lat_rgb(H[H_LAST][gj])
+                set_color(lc2[0], lc2[1], lc2[2])
+                if H[H_ALERT][gj] >= ALERT_MIN { set_color(255, 90, 120) }
+                tx(f, gsp[0] + 6, gsp[1] - 12, 13, gl)
+              }
+            }
+          }
+        }
+        bind gj = gj + 1
+      }
+      if !in_list {
+        if ghover >= 0 {
+          bind gt = H[H_PROC][ghover] + "  ->  " + H[H_IP][ghover] + "  " + fmt_ms(H[H_MIN][ghover]) + "  ports " + trim(H[H_PORTS][ghover])
+          panel(mx + 14, my + 10, tw(f, 15, gt) + 16, 26)
+          set_color(255, 255, 255)
+          tx(f, mx + 22, my + 14, 15, gt)
+          if clicked {
+            bind sel = H[H_IP][ghover]
+            bind psel = H[H_PROC][ghover]
+          }
+        } else {
+          if phover != "" {
+            if clicked { bind psel = phover }
+          } else {
+            if clicked { bind psel = "" }
+          }
+        }
+      }
+
+      # title
+      panel(16, 16, 380, 106)
+      set_color(120, 230, 255)
+      tx(ft, 30, 24, 24, "PROGRAMS")
+      set_color(150, 160, 190)
+      tx(f, 30, 56, 14, "who on this machine is talking  |  hubs = programs, spokes = their hosts")
+      bind nalert = 0
+      bind ninb = 0
+      bind ak = 0
+      while ak < nh2 {
+        if H[H_ALERT][ak] >= ALERT_MIN { bind nalert = nalert + 1 }
+        if H[H_INB][ak] == 1 { bind ninb = ninb + 1 }
+        bind ak = ak + 1
+      }
+      set_color(230, 235, 250)
+      tx(f, 30, 78, 17, "PROGRAMS " + np2 + "    HOSTS " + nh2 + "    INBOUND " + ninb)
+      if nalert > 0 { set_color(255, 90, 120) }
+      tx(f, 30, 99, 16, "FLAGGED NOW " + nalert + "    ALERTS THIS SESSION " + alert_total)
+
+      # program list
+      bind plh = HH - 60
+      panel(list_x, 16, 376, plh)
+      set_color(120, 230, 255)
+      tx(ft, list_x + 14, 24, 15, "PROGRAMS")
+      set_color(150, 160, 190)
+      tx(f, list_x + 130, 26, 14, "conns  hosts  avg ping")
+      bind prowh = 22
+      bind pmax = floor((plh - 56) / prowh)
+      bind npo = len(P[P_ORD])
+      bind list_scroll = clamp(list_scroll, 0, max(0, npo - pmax))
+      bind prw = 0
+      while prw < pmax {
+        bind poi = list_scroll + prw
+        if poi < npo {
+          bind pk = P[P_ORD][poi]
+          bind pry = 50 + prw * prowh
+          bind pnm = P[P_NAME][pk]
+          if pnm == psel {
+            set_color(40, 60, 110)
+            rect(list_x + 4, pry - 2, 368, prowh)
+          }
+          if in_list {
+            if my >= pry - 2 {
+              if my < pry - 2 + prowh {
+                if pnm != psel {
+                  set_color(28, 38, 70)
+                  rect(list_x + 4, pry - 2, 368, prowh)
+                }
+                if clicked { bind psel = pnm }
+              }
+            }
+          }
+          bind pc4 = prog_rgb(pnm)
+          set_color(pc4[0], pc4[1], pc4[2])
+          draw_disc(list_x + 16, pry + 9, 5)
+          set_color(225, 230, 245)
+          tx(f, list_x + 28, pry, 15, short(pnm, 22))
+          set_color(170, 180, 205)
+          tx(f, list_x + 196, pry, 14, "x" + P[P_CONN][pk])
+          tx(f, list_x + 240, pry, 14, str(P[P_HOSTS][pk]))
+          bind pav = 0 - 2
+          if P[P_MCNT][pk] > 0 { bind pav = P[P_MSUM][pk] / P[P_MCNT][pk] }
+          bind pc5 = lat_rgb(pav)
+          set_color(pc5[0], pc5[1], pc5[2])
+          tx(f, list_x + 276, pry, 14, fmt_ms(pav))
+          if P[P_INB][pk] > 0 {
+            set_color(255, 200, 80)
+            tx(f, list_x + 326, pry, 13, "IN")
+          }
+          if P[P_ALERT][pk] > 0 {
+            set_color(255, 70, 100)
+            tx(f, list_x + 348, pry, 14, "!" + P[P_ALERT][pk])
+          }
+        }
+        bind prw = prw + 1
+      }
+
+      # selected program detail
+      bind pki = idx_of(P[P_NAME], psel)
+      if pki >= 0 {
+        bind pdy = 136
+        bind rowsn = min(P[P_HOSTS][pki], 18)
+        panel(16, pdy, 380, 128 + rowsn * 17)
+        bind pcs = prog_rgb(psel)
+        set_color(pcs[0], pcs[1], pcs[2])
+        tx(ft, 30, pdy + 10, 17, short(psel, 28))
+        set_color(220, 225, 240)
+        tx(f, 30, pdy + 38, 15, "pid " + trim(P[P_PIDS][pki]))
+        bind pav2 = 0 - 2
+        if P[P_MCNT][pki] > 0 { bind pav2 = P[P_MSUM][pki] / P[P_MCNT][pki] }
+        tx(f, 30, pdy + 58, 15, "connections " + P[P_CONN][pki] + "   hosts " + P[P_HOSTS][pki] + "   avg " + fmt_ms(pav2) + "   inbound " + P[P_INB][pki])
+        bind regs = ""
+        bind rgq = 0
+        while rgq < len(R[0]) {
+          bind rc2 = 0
+          bind hq2 = 0
+          while hq2 < nh2 {
+            if H[H_PROC][hq2] == psel {
+              if C[C_REG][H[H_CI][hq2]] == rgq { bind rc2 = rc2 + 1 }
+            }
+            bind hq2 = hq2 + 1
+          }
+          if rc2 > 0 { bind regs = regs + R[1][rgq] + " " + rc2 + "  " }
+          bind rgq = rgq + 1
+        }
+        set_color(150, 160, 190)
+        tx(f, 30, pdy + 78, 14, "reaches: " + short(regs, 52))
+        tx(f, 30, pdy + 100, 13, "remote ip                      land              ping     port")
+        bind shown = 0
+        bind hq3 = 0
+        while hq3 < nh2 {
+          if H[H_PROC][hq3] == psel {
+            if shown < 18 {
+              bind hyy = pdy + 118 + shown * 17
+              bind isal = H[H_ALERT][hq3] >= ALERT_MIN
+              set_color(220, 225, 240)
+              if isal { set_color(255, 90, 120) }
+              bind pre2 = ""
+              if H[H_INB][hq3] == 1 { bind pre2 = "IN " }
+              if isal { bind pre2 = "! " + pre2 }
+              tx(f, 30, hyy, 14, short(pre2 + H[H_IP][hq3], 26))
+              bind hcn = C[C_NAME][H[H_CI][hq3]]
+              if H[H_KIND][hq3] == 1 { bind hcn = "local net" }
+              set_color(170, 180, 205)
+              tx(f, 196, hyy, 14, short(hcn, 12))
+              bind hm = H[H_MIN][hq3]
+              if H[H_OK][hq3] == 0 { bind hm = if H[H_SENT][hq3] == 0 { 0 - 2 } else { 0 - 1 } }
+              bind hc7 = lat_rgb(hm)
+              set_color(hc7[0], hc7[1], hc7[2])
+              tx(f, 286, hyy, 14, fmt_ms(hm))
+              set_color(170, 180, 205)
+              tx(f, 344, hyy, 14, short(trim(H[H_PORTS][hq3]), 6))
+              bind shown = shown + 1
+            }
+          }
+          bind hq3 = hq3 + 1
+        }
+      }
+    }
+
+    # ════════════════ WI-FI TAB ════════════════
+    if view == 2 {
+      fill(4, 6, 14)
+      clear_lights()
+      add_light(-6, -20, -8, 1.0, 0.97, 0.9, 0.85, 0)
+      set_ambient(0.45)
+      bind wpulse = 0.5 + 0.5 * sin(now * 3)
+      bind nwf = len(WF[W_SSID])
+
+      # the access point this machine is connected to
+      bind myi = 0 - 1
+      bind wq = 0
+      while wq < nwf {
+        if WF[W_BSSID][wq] == WLINK[1] { bind myi = wq }
+        bind wq = wq + 1
+      }
+      if myi < 0 {
+        if WLINK[0] != "" {
+          bind wq = 0
+          while wq < nwf {
+            if WF[W_SSID][wq] == WLINK[0] {
+              if myi < 0 { bind myi = wq } else {
+                if WF[W_SIG][wq] > WF[W_SIG][myi] { bind myi = wq }
+              }
+            }
+            bind wq = wq + 1
+          }
+        }
+      }
+      bind myb = ""
+      bind mych = 0
+      if myi >= 0 {
+        bind myb = WF[W_BAND][myi]
+        bind mych = WF[W_CH][myi]
+      }
+
+      # blocked flag + pressure each AP puts on your channel
+      bind WBK = list_new()
+      bind WIN = list_new()
+      bind press_on = 0
+      bind press_off = 0
+      bind wq = 0
+      while wq < nwf {
+        bind isb = 0
+        if wb_find(WB, WF[W_SSID][wq]) >= 0 { bind isb = 1 }
+        bind WBK = list_push(WBK, isb)
+        bind pin = 0
+        if myi >= 0 {
+          if wq != myi { bind pin = wifi_press(WF, wq, myb, mych) }
+        }
+        bind WIN = list_push(WIN, pin)
+        if isb == 1 { bind press_off = press_off + pin } else { bind press_on = press_on + pin }
+        bind wq = wq + 1
+      }
+
+      # floor + distance rings
+      set_color(8, 12, 28)
+      bind wo2 = 0
+      while wo2 < 48 {
+        bind c0 = wo2 * 6.283185 / 48
+        bind c1 = (wo2 + 1) * 6.283185 / 48
+        bind rw0 = WMAX + 2
+        draw_triangle_3d(0, 0.05, 0, rw0 * sin(c1), 0.05, rw0 * cos(c1), rw0 * sin(c0), 0.05, rw0 * cos(c0))
+        bind wo2 = wo2 + 1
+      }
+      bind WRINGS = [1, 3, 10, 30, 100]
+      bind wr0 = 0
+      while wr0 < len(WRINGS) {
+        set_color(50, 80, 140)
+        ring3d(wifi_radius(WRINGS[wr0]), 0 - 0.05, 72)
+        bind wr0 = wr0 + 1
+      }
+      set_color(140, 60, 90)
+      ring3d(WMAX, 0 - 0.05, 96)
+
+      # this machine
+      set_color(255, 255, 255)
+      cylinder(0, 0 - 0.9, 0, 0.32, 0.8, 0.32, 0, 0, 0, 0, 10)
+      set_color(120, 230, 255)
+      torus(0, 0 - 0.1, 0, 0.9 + wpulse * 0.5, 0.5, 0.9 + wpulse * 0.5, 0, 0, 0, 1, 32, 6, 0.06)
+
+      # access points: height = signal, colour = band, distance ~ signal loss
+      bind WPX = list_new()
+      bind WPZ = list_new()
+      bind wi = 0
+      while wi < nwf {
+        bind wa = 0 - 99
+        if wi < len(WL[6]) { bind wa = WL[6][wi] }
+        if wa < 0 - 50 {
+          bind WPX = list_push(WPX, 0 - 9999)
+          bind WPZ = list_push(WPZ, 0)
+        } else {
+          bind wsig = WF[W_SIG][wi]
+          bind wr = wifi_radius(wifi_meters(wsig, WF[W_BAND][wi]))
+          bind x = wr * sin(wa)
+          bind z = wr * cos(wa)
+          bind WPX = list_push(WPX, x)
+          bind WPZ = list_push(WPZ, z)
+          bind wsn = wifi_name(WF[W_SSID][wi])
+          bind wdim = 1
+          if wsel != "" { if wsel != wsn { bind wdim = 0.4 } }
+          if WBK[wi] == 1 {
+            # blocked: grey stub with a red cross, no influence drawn
+            set_color(80 * wdim + 20, 80 * wdim + 20, 95 * wdim + 20)
+            prism(x, 0 - 0.2, z, 0.18, 0.15, 0.18, 0, 0, 0, 0, 6)
+            set_color(220 * wdim, 50 * wdim, 70 * wdim)
+            draw_line_3d(x - 0.45, 0 - 0.1, z - 0.45, x + 0.45, 0 - 0.1, z + 0.45)
+            draw_line_3d(x - 0.45, 0 - 0.1, z + 0.45, x + 0.45, 0 - 0.1, z - 0.45)
+          } else {
+            bind wcol = wifi_rgb(WF[W_BAND][wi])
+            bind wh = 0.3 + 3.2 * wsig / 100
+            if WIN[wi] > 0.005 {
+              # interferes with your channel: red arc + packet toward you
+              bind wint = clamp(0.35 + WIN[wi] * 2, 0, 1) * wdim
+              set_color(255 * wint, 70 * wint, 90 * wint)
+              draw_arc3d(x, z, 0, 0, 0.6, 12)
+              bind wpp = arc_point(x, z, 0, 0, fract(now * 0.5 + hash_str(WF[W_BSSID][wi])), 0.6)
+              tm_billboard(0 - 1, wpp[0], wpp[1], wpp[2], 0.4, 0, pack(255 * wint, 80 * wint, 100 * wint), 0.95, 1)
+            } else {
+              set_color(wcol[0] * 0.2 * wdim, wcol[1] * 0.2 * wdim, wcol[2] * 0.2 * wdim)
+              draw_line_3d(0, 0 - 0.05, 0, x, 0 - 0.05, z)
+            }
+            set_color(wcol[0] * wdim, wcol[1] * wdim, wcol[2] * wdim)
+            prism(x, 0 - 0.05 - wh / 2, z, 0.2, wh / 2, 0.2, 0, 0, 0, 0, 6)
+            # radio waves rippling out, bigger for stronger signals
+            bind wph = fract(now * 0.6 + hash_str(WF[W_BSSID][wi]))
+            set_color(wcol[0] * (1 - wph) * wdim, wcol[1] * (1 - wph) * wdim, wcol[2] * (1 - wph) * wdim)
+            wring(x, z, 0.3 + wph * (0.4 + 1.6 * wsig / 100), 0 - 0.06, 24)
+          }
+          if wi == myi {
+            set_color(255, 255, 255)
+            draw_arc3d(0, 0, x, z, 1, 14)
+            torus(x, 0 - 0.12, z, 0.6 + wpulse * 0.3, 0.5, 0.6 + wpulse * 0.3, 0, 0, 0, 1, 24, 6, 0.08)
+          }
+          if wsn == wsel {
+            set_color(255, 255, 210)
+            torus(x, 0 - 0.12, z, 0.8 + wpulse * 0.3, 0.5, 0.8 + wpulse * 0.3, 0, 0, 0, 1, 24, 6, 0.06)
+          }
+        }
+        bind wi = wi + 1
+      }
+      flush_3d()
+
+      # distance ring labels (rough: walls and floors eat signal too)
+      bind wr1 = 0
+      while wr1 < len(WRINGS) {
+        bind wsp = project_3d(0, 0 - 0.05, 0 - wifi_radius(WRINGS[wr1]))
+        if wsp[0] > 0 - 9000 {
+          set_color(100, 140, 200)
+          tx(f, wsp[0] + 3, wsp[1] - 2, 13, "~" + WRINGS[wr1] + "m")
+        }
+        bind wr1 = wr1 + 1
+      }
+
+      # SSID labels (at each network's strongest AP) + hover picking
+      bind whover = 0 - 1
+      bind whbest = 16
+      bind wlabeled = list_new()
+      bind wj = 0
+      while wj < nwf {
+        if wj < len(WPX) {
+          if WPX[wj] > 0 - 9000 {
+            bind wh2 = 0.3 + 3.2 * WF[W_SIG][wj] / 100
+            if WBK[wj] == 1 { bind wh2 = 0.35 }
+            bind wsp2 = project_3d(WPX[wj], 0 - 0.05 - wh2, WPZ[wj])
+            if wsp2[0] > 0 - 9000 {
+              bind dw = hypot(wsp2[0] - mx, wsp2[1] - my)
+              if dw < whbest {
+                bind whbest = dw
+                bind whover = wj
+              }
+              bind wnm = wifi_name(WF[W_SSID][wj])
+              bind wk2 = idx_of(WL[0], wnm)
+              bind want_w = labels < 2
+              if wk2 >= 0 { if WF[W_SIG][wj] < WL[1][wk2] { bind want_w = false } }
+              if idx_of(wlabeled, wnm) >= 0 { bind want_w = false }
+              if labels == 1 { bind want_w = true }
+              if want_w {
+                if wsp2[0] < list_x {
+                  bind wlabeled = list_push(wlabeled, wnm)
+                  bind wlt = wnm + "  " + WF[W_SIG][wj] + "%"
+                  bind wlc = wifi_rgb(WF[W_BAND][wj])
+                  set_color(wlc[0], wlc[1], wlc[2])
+                  if WBK[wj] == 1 {
+                    bind wlt = wnm + "  (blocked)"
+                    set_color(150, 110, 120)
+                  }
+                  if wj == myi { set_color(255, 255, 255) }
+                  tx(f, wsp2[0] + 6, wsp2[1] - 14, 13, short(wlt, 34))
+                }
+              }
+            }
+          }
+        }
+        bind wj = wj + 1
+      }
+      if !in_list {
+        if whover >= 0 {
+          bind wtt = wifi_name(WF[W_SSID][whover]) + "   " + WF[W_BSSID][whover] + "   " + WF[W_SIG][whover] + "%   ch " + WF[W_CH][whover] + " (" + WF[W_BAND][whover] + " GHz)"
+          if WBK[whover] == 1 { bind wtt = wtt + "   BLOCKED" }
+          panel(mx + 14, my + 10, tw(f, 15, wtt) + 16, 26)
+          set_color(255, 255, 255)
+          tx(f, mx + 22, my + 14, 15, wtt)
+          if clicked { bind wsel = wifi_name(WF[W_SSID][whover]) }
+        } else {
+          if clicked { bind wsel = "" }
+        }
+      }
+
+      # title
+      panel(16, 16, 380, 128)
+      set_color(120, 230, 255)
+      tx(ft, 30, 24, 24, "WI-FI")
+      set_color(150, 160, 190)
+      tx(f, 30, 56, 14, "nearby networks  |  distance ~ signal loss  |  K blocks a network")
+      bind nblk = 0
+      bind wq = 0
+      while wq < len(WL[4]) {
+        bind nblk = nblk + WL[4][wq]
+        bind wq = wq + 1
+      }
+      set_color(230, 235, 250)
+      tx(f, 30, 78, 17, "NETWORKS " + len(WL[0]) + "    ACCESS POINTS " + nwf + "    BLOCKED " + nblk)
+      if myi >= 0 {
+        tx(f, 30, 100, 16, "ON " + short(wifi_name(WF[W_SSID][myi]), 18) + "   ch " + mych + " (" + myb + " GHz)   " + WF[W_SIG][myi] + "%")
+      } else {
+        set_color(150, 160, 190)
+        bind wst = "not connected to Wi-Fi"
+        if nwf == 0 { bind wst = "scanning... (needs a Wi-Fi adapter)" }
+        tx(f, 30, 100, 16, wst)
+      }
+      bind wil = "interference on your channel " + round(press_on * 100)
+      if press_off > 0.005 { bind wil = wil + "   (" + round(press_off * 100) + " blocked, ignored)" }
+      set_color(255, 140, 150)
+      if press_on < 0.3 { set_color(150, 230, 170) }
+      tx(f, 30, 121, 14, wil)
+
+      # network list (one row per SSID)
+      bind wlh = HH - 60
+      panel(list_x, 16, 376, wlh)
+      set_color(120, 230, 255)
+      tx(ft, list_x + 14, 24, 15, "NETWORKS")
+      set_color(150, 160, 190)
+      bind vbtxt = "V hides blocked"
+      if !show_blocked { bind vbtxt = "V shows blocked" }
+      tx(f, list_x + 136, 26, 14, "signal  band    " + vbtxt)
+      bind wrowh = 22
+      bind wmaxr = floor((wlh - 56) / wrowh)
+      bind WROWS = list_new()
+      bind wo3 = 0
+      while wo3 < len(WL[5]) {
+        bind wk3 = WL[5][wo3]
+        if show_blocked { bind WROWS = list_push(WROWS, wk3) } else {
+          if WL[4][wk3] == 0 { bind WROWS = list_push(WROWS, wk3) }
+        }
+        bind wo3 = wo3 + 1
+      }
+      bind list_scroll = clamp(list_scroll, 0, max(0, len(WROWS) - wmaxr))
+      bind wrw = 0
+      while wrw < wmaxr {
+        bind woi = list_scroll + wrw
+        if woi < len(WROWS) {
+          bind wk4 = WROWS[woi]
+          bind wry = 50 + wrw * wrowh
+          bind wnm4 = WL[0][wk4]
+          bind wblk4 = WL[4][wk4] == 1
+          if wnm4 == wsel {
+            set_color(40, 60, 110)
+            rect(list_x + 4, wry - 2, 368, wrowh)
+          }
+          if in_list {
+            if my >= wry - 2 {
+              if my < wry - 2 + wrowh {
+                if wnm4 != wsel {
+                  set_color(28, 38, 70)
+                  rect(list_x + 4, wry - 2, 368, wrowh)
+                }
+                if clicked {
+                  if mx > list_x + 300 {
+                    # the block / unblock button
+                    bind wraw4 = wnm4
+                    if wnm4 == "(hidden)" { bind wraw4 = "" }
+                    bind WB = wb_toggle(WB, wraw4)
+                    save_wifi_block(WIFI_BLOCK, WB)
+                    bind WL = wifi_layout(WF, WB, show_blocked)
+                    bind wblk4 = !wblk4
+                  }
+                  bind wsel = wnm4
+                }
+              }
+            }
+          }
+          bind wbands = trim(WL[2][wk4])
+          bind wbk4 = "2.4"
+          if str_contains(wbands, "6") { bind wbk4 = "6" }
+          if str_contains(wbands, "5") { bind wbk4 = "5" }
+          bind wcol4 = wifi_rgb(wbk4)
+          if wblk4 {
+            set_color(90, 90, 105)
+          } else {
+            set_color(wcol4[0], wcol4[1], wcol4[2])
+          }
+          draw_disc(list_x + 16, wry + 9, 5)
+          set_color(225, 230, 245)
+          if wblk4 { set_color(130, 130, 150) }
+          if myi >= 0 { if wnm4 == wifi_name(WF[W_SSID][myi]) { set_color(255, 255, 255) } }
+          bind wshow = short(wnm4, 18)
+          if WL[3][wk4] > 1 { bind wshow = wshow + " x" + WL[3][wk4] }
+          tx(f, list_x + 28, wry, 15, wshow)
+          set_color(170, 180, 205)
+          tx(f, list_x + 182, wry, 14, str(WL[1][wk4]) + "%")
+          tx(f, list_x + 226, wry, 14, short(str_replace(wbands, " ", "/"), 9))
+          if wblk4 {
+            set_color(120, 30, 50)
+            rect(list_x + 304, wry, 62, 18)
+            set_color(255, 180, 190)
+            tx(f, list_x + 310, wry, 13, "blocked")
+          } else {
+            set_color(40, 50, 80)
+            rect(list_x + 304, wry, 62, 18)
+            set_color(170, 180, 205)
+            tx(f, list_x + 316, wry, 13, "block")
+          }
+        }
+        bind wrw = wrw + 1
+      }
+      if len(WROWS) > wmaxr {
+        set_color(140, 150, 180)
+        tx(f, list_x + 14, 16 + wlh - 22, 13, "scroll for more  (" + list_scroll + "-" + min(len(WROWS), list_scroll + wmaxr) + " of " + len(WROWS) + ")")
+      }
+
+      # selected network detail
+      bind wdk = idx_of(WL[0], wsel)
+      if wdk >= 0 {
+        bind wdy = 160
+        bind wnap = min(WL[3][wdk], 8)
+        panel(16, wdy, 380, 86 + wnap * 36)
+        bind wsb = WL[4][wdk] == 1
+        set_color(255, 255, 255)
+        tx(ft, 30, wdy + 10, 17, short(wsel, 28))
+        if wsb {
+          set_color(255, 110, 130)
+          tx(f, 30, wdy + 36, 15, "BLOCKED: no influence counted   [K] unblock")
+        } else {
+          set_color(150, 230, 170)
+          tx(f, 30, wdy + 36, 15, "counted toward interference   [K] block")
+        }
+        set_color(150, 160, 190)
+        tx(f, 30, wdy + 60, 13, "access point         band / ch    signal   ~dist   clients  busy")
+        bind wsh = 0
+        bind wq = 0
+        while wq < nwf {
+          if wifi_name(WF[W_SSID][wq]) == wsel {
+            if wsh < 8 {
+              bind wyy = wdy + 78 + wsh * 36
+              bind wbc = wifi_rgb(WF[W_BAND][wq])
+              set_color(wbc[0], wbc[1], wbc[2])
+              if wsb { set_color(130, 130, 150) }
+              tx(f, 30, wyy, 14, WF[W_BSSID][wq])
+              tx(f, 168, wyy, 14, WF[W_BAND][wq] + "G / " + WF[W_CH][wq])
+              set_color(220, 225, 240)
+              tx(f, 240, wyy, 14, str(WF[W_SIG][wq]) + "%")
+              tx(f, 286, wyy, 14, str(round(wifi_meters(WF[W_SIG][wq], WF[W_BAND][wq]))) + "m")
+              bind wsta = "-"
+              if WF[W_STA][wq] >= 0 { bind wsta = str(WF[W_STA][wq]) }
+              tx(f, 330, wyy, 14, wsta)
+              bind wut = "-"
+              if WF[W_UTIL][wq] >= 0 { bind wut = str(WF[W_UTIL][wq]) + "%" }
+              tx(f, 356, wyy, 14, wut)
+              set_color(150, 160, 190)
+              bind wnote = short(WF[W_RADIO][wq] + "  " + WF[W_AUTH][wq], 30)
+              if wq == myi {
+                bind wnote = "YOU ARE CONNECTED HERE"
+                set_color(255, 255, 255)
+              } else {
+                if myi >= 0 {
+                  if WIN[wq] > 0.005 {
+                    bind wnote = "hits your channel: " + round(WIN[wq] * 100)
+                    if wsb { bind wnote = wnote + " (ignored)" } else { set_color(255, 140, 150) }
+                  } else {
+                    bind wnote = wnote + "   (not on your channel)"
+                  }
+                }
+              }
+              tx(f, 44, wyy + 17, 13, wnote)
+              bind wsh = wsh + 1
+            }
+          }
+          bind wq = wq + 1
+        }
+      }
+
+      # channel crowding: unblocked neighbours (blocked share drawn as a grey ghost)
+      bind cy0 = HH - 196
+      panel(16, cy0, 380, 150)
+      set_color(120, 230, 255)
+      tx(ft, 30, cy0 + 8, 13, "CHANNEL CROWDING")
+      bind CH5 = [36, 52, 100, 116, 132, 149, 165]
+      bind CL = list_new()
+      bind CB = list_new()
+      bind CW = list_new()
+      bind cq = 1
+      while cq <= 13 {
+        bind CL = list_push(CL, "2.4")
+        bind CB = list_push(CB, cq)
+        bind cq = cq + 1
+      }
+      bind cq = 0
+      while cq < len(CH5) {
+        bind CL = list_push(CL, "5")
+        bind CB = list_push(CB, CH5[cq])
+        bind cq = cq + 1
+      }
+      bind COn = list_new()
+      bind COff = list_new()
+      bind cmax = 0.5
+      bind cq = 0
+      while cq < len(CB) {
+        bind son = 0
+        bind soff = 0
+        bind wq = 0
+        while wq < nwf {
+          if wq != myi {
+            bind pv = wifi_press(WF, wq, CL[cq], CB[cq])
+            if WBK[wq] == 1 { bind soff = soff + pv } else { bind son = son + pv }
+          }
+          bind wq = wq + 1
+        }
+        bind COn = list_push(COn, son)
+        bind COff = list_push(COff, soff)
+        bind cmax = max(cmax, son + soff)
+        bind cq = cq + 1
+      }
+      # quietest of 1/6/11 and of the 5 GHz blocks
+      bind best24 = 0
+      bind cand24 = [0, 5, 10]
+      bind cq = 0
+      while cq < 3 {
+        if COn[cand24[cq]] < COn[cand24[best24]] { bind best24 = cq }
+        bind cq = cq + 1
+      }
+      bind best24 = cand24[best24]
+      bind best5 = 13
+      bind cq = 13
+      while cq < len(CB) {
+        if COn[cq] < COn[best5] { bind best5 = cq }
+        bind cq = cq + 1
+      }
+      bind cbase = cy0 + 116
+      bind cq = 0
+      while cq < len(CB) {
+        bind cxx = 30 + cq * 15
+        bind cbw = 11
+        if cq >= 13 {
+          bind cxx = 30 + 13 * 15 + 10 + (cq - 13) * 22
+          bind cbw = 17
+        }
+        bind hon = 76 * COn[cq] / cmax
+        bind hoff = 76 * COff[cq] / cmax
+        set_color(30, 40, 70)
+        rect(cxx, cbase - 76, cbw, 76)
+        bind cc = wifi_rgb(CL[cq])
+        set_color(cc[0], cc[1], cc[2])
+        if hon > 0.5 { rect(cxx, cbase - hon, cbw, hon) }
+        if hoff > 0.5 {
+          set_color(90, 70, 85)
+          rect(cxx, cbase - hon - hoff, cbw, hoff)
+        }
+        bind ismine = false
+        if myi >= 0 {
+          if CL[cq] == myb {
+            if myb == "2.4" { if CB[cq] == mych { bind ismine = true } } else {
+              if ch_group("5", CB[cq]) == ch_group("5", mych) { bind ismine = true }
+            }
+          }
+        }
+        if ismine {
+          set_color(255, 255, 255)
+          rect(cxx, cbase + 2, cbw, 3)
+        }
+        if cq == best24 {
+          set_color(120, 255, 160)
+          tx(f, cxx - 6, cbase - 92, 12, "best")
+        }
+        if cq == best5 {
+          set_color(120, 255, 160)
+          tx(f, cxx - 4, cbase - 92, 12, "best")
+        }
+        set_color(150, 160, 190)
+        if cq < 13 {
+          if cq % 2 == 0 { tx(f, cxx, cbase + 6, 11, str(CB[cq])) }
+        } else {
+          tx(f, cxx - 1, cbase + 6, 11, str(CB[cq]))
+        }
+        bind cq = cq + 1
+      }
+      set_color(150, 160, 190)
+      tx(f, 214, cy0 + 9, 12, "white = yours   grey = blocked")
+    }
+
+    # ════════════════ shared overlays ════════════════
+    # tabs
+    bind tabn = ["ATLAS  [1]", "PROGRAMS  [2]", "WI-FI  [3]"]
+    bind tb = 0
+    while tb < 3 {
+      bind tbx = tab_x + tb * 150
+      if view == tb {
+        set_color(40, 70, 130)
+        rect(tbx, 12, 146, 32)
+        set_color(120, 230, 255)
+      } else {
+        set_alpha(0.8)
+        grad_rect(tbx, 12, 146, 32, 14, 18, 36, 8, 10, 22, 1)
+        set_alpha(1)
+        set_color(150, 160, 190)
+      }
+      tx(ft, tbx + 73 - tw(ft, 13, tabn[tb]) / 2, 20, 13, tabn[tb])
+      bind tb = tb + 1
+    }
+    bind wtxt = "watching for new IPs"
+    set_color(120, 200, 140)
+    if now < learn_until {
+      bind wtxt = "learning what's normal... " + ceil(learn_until - now) + "s"
+      set_color(255, 210, 90)
+    }
+    if alert_total > 0 {
+      bind wtxt = wtxt + "   |   " + alert_total + " alerts (ipling_cache/alerts.log)"
+    }
+    tx(f, W / 2 - tw(f, 13, wtxt) / 2, 46, 13, wtxt)
+
+    # pop-ups for suspicious new IPs (newest on top, click = show, x = dismiss)
+    bind tvd = 0
+    while tvd < len(TV) {
+      bind ti = TV[tvd]
+      bind ty2 = 64 + tvd * 76
+      bind age = now - T_T0[ti]
+      bind fade = clamp((25 - age) / 3, 0, 1)
+      bind sev = T_SEV[ti]
+      set_alpha(0.92 * fade)
+      if sev >= 5 {
+        grad_rect(toast_x, ty2, toast_w, 68, 120, 20, 40, 60, 10, 24, 1)
+      } else {
+        grad_rect(toast_x, ty2, toast_w, 68, 100, 70, 10, 50, 30, 8, 1)
+      }
+      set_alpha(1)
+      bind flash = 0.6 + 0.4 * sin(now * 8)
+      if age > 2 { bind flash = 1 }
+      if sev >= 5 { set_color(255 * flash, 80, 110) } else { set_color(255 * flash, 200, 80) }
+      draw_line(toast_x, ty2, toast_x + toast_w, ty2)
+      draw_line(toast_x, ty2 + 68, toast_x + toast_w, ty2 + 68)
+      draw_line(toast_x, ty2, toast_x, ty2 + 68)
+      draw_line(toast_x + toast_w, ty2, toast_x + toast_w, ty2 + 68)
+      bind stitle = "NEW IP - unusual"
+      if sev >= 5 { bind stitle = "SUSPICIOUS NEW IP" }
+      tx(ft, toast_x + 12, ty2 + 6, 13, stitle + "   score " + sev)
+      set_color(255, 255, 255)
+      tx(f, toast_x + 12, ty2 + 26, 16, short(T_A[ti], 64))
+      set_color(230, 210, 210)
+      tx(f, toast_x + 12, ty2 + 47, 13, short(T_B[ti], 86))
+      set_color(220, 220, 230)
+      tx(f, toast_x + toast_w - 22, ty2 + 4, 16, "x")
+      bind tvd = tvd + 1
+    }
+    bind pending_t = 0
+    bind pt = 0
+    while pt < len(T_IP) {
+      if T_IP[pt] != "" { if now - T_T0[pt] < 25 { bind pending_t = pending_t + 1 } }
+      bind pt = pt + 1
+    }
+    if pending_t > len(TV) {
+      set_color(220, 200, 200)
+      tx(f, toast_x, 64 + len(TV) * 76, 13, "+" + (pending_t - len(TV)) + " more   (X dismisses all)")
+    }
+
+    # the selected host's alert reason
+    bind sk = idx_of(H[H_IP], sel)
+    if sk >= 0 {
+      if H[H_ALERT][sk] >= ALERT_MIN {
+        bind btxt = "! " + sel + "  (" + H[H_PROC][sk] + "):  " + H[H_WHY][sk]
+        bind bw = tw(f, 15, btxt) + 24
+        set_alpha(0.9)
+        grad_rect(W / 2 - bw / 2, HH - 70, bw, 28, 110, 20, 40, 60, 10, 24, 1)
+        set_alpha(1)
+        set_color(255, 220, 230)
+        tx(f, W / 2 - bw / 2 + 12, HH - 66, 15, btxt)
+      }
+    }
+
+    # ── help line ──
+    if show_help {
+      set_color(130, 140, 170)
+      bind help = "drag rotate | right-drag / WASD pan | wheel zoom | click or TAB select | 1/2/3 or P tabs | X dismiss alerts"
+      if view == 2 { bind help = "drag rotate | right-drag / WASD pan | wheel zoom | click or TAB select a network | K block/unblock it | V show/hide blocked | 1/2/3 or P tabs | R reset | H hide" }
+      if view < 2 { bind help = help + " | T retrace | F focus | L labels (busy/all/none) | O sort | SPACE spin | M sound | J 3D/stereo | R reset | H hide" }
+      tx(f, 16, HH - 32, 14, help)
+    }
+
+    present()
+    if shot_at > 0 {
+      if now > shot_at {
+        println(screenshot("atlas"))
+        bind shot_at = 0
+        quit()
+      }
+    }
+  }
+
+  # tidy up anything still running
+  bind z9 = 0
+  while z9 < NSLOT {
+    if PS_ID[z9] >= 0 { proc_kill(PS_ID[z9]) }
+    bind z9 = z9 + 1
+  }
+  if TS_ID[0] >= 0 { proc_kill(TS_ID[0]) }
+  if TS_ID[1] >= 0 { proc_kill(TS_ID[1]) }
+}

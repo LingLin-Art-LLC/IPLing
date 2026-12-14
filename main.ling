@@ -1,0 +1,394 @@
+# ============================================================
+# IPLING — an IP and networking instrument, drawn in the Ling
+# Design System (the same line work, hues and dials as LINGSYS).
+#
+# Tabs: 1 OVERVIEW · 2 MAP · 3 CONNS · 4 PING · 5 TRACE · 6 DNS ·
+#       7 WHOIS · 8 PACKETS · 9 IFACE   (keys, click, or TAB)
+#   asm red · lit orange · bind yellow · ctl green · call blue ·
+#   fn indigo · mod violet: registries, latencies and protocols
+#   each wear one of these on every page.
+#
+# Nothing asks an outside service where an address is: the map
+# places hosts by measured ping and a built-in registry table.
+# WHOIS (port 43) and DNS ask registries and resolvers only when
+# you ask them to, on their own pages.
+#
+# Run from this folder:  ling run main.ling
+# A narrow portrait window or a phone gets the layout in mobile.ling
+# (preview: ling run --interp main.ling --phone --size 680x1474).
+# The original 3D atlas is still here:  ling run ipling.ling
+# ============================================================
+
+use "lds.ling"
+use "util.ling"
+use "netdata.ling"
+use "sound.ling"
+use "charts.ling"
+use "tabs_live.ling"
+use "tabs_tools.ling"
+use "mobile.ling"
+
+fn tab_name(i) {
+    if i == 0.0 { return "OVERVIEW" }
+    if i == 1.0 { return "MAP" }
+    if i == 2.0 { return "CONNS" }
+    if i == 3.0 { return "PING" }
+    if i == 4.0 { return "TRACE" }
+    if i == 5.0 { return "DNS" }
+    if i == 6.0 { return "WHOIS" }
+    if i == 7.0 { return "PACKETS" }
+    return "IFACE"
+}
+
+fn tab_hue(i) {
+    if i == 0.0 { return "mod" }
+    if i == 1.0 { return "call" }
+    if i == 2.0 { return "fn" }
+    if i == 3.0 { return "ctl" }
+    if i == 4.0 { return "bind" }
+    if i == 5.0 { return "call" }
+    if i == 6.0 { return "lit" }
+    if i == 7.0 { return "asm" }
+    return "ctl"
+}
+
+fn draw_tabs(x, y, aa) {
+    bind tab = st_get("tab", 0.0)
+    bind th = snapx(tsize(14.0) + ux(14.0))
+    bind ty = snapx(y - ux(7.0))
+    bind pad = ux(12.0)
+    bind i = 0.0
+    bind xx = snapx(x)
+    while i < 9.0 {
+        bind name = tab_name(i)
+        bind key = tab_hue(i)
+        bind w = snapx(stext_w(name, 14.0) + pad * 2.0)
+        bind hov = hitrect(mx_(), my_(), xx, ty, w, th)
+        bind lx = xx + pad
+        bind ly = ty + (th - tsize(14.0)) * 0.5
+        if tab == i {
+            outline_k(xx, ty, w, th, strokes(), pcol(key), 0.95 * aa)
+            px_hatch(xx + ux(2.0), ty + ux(2.0), w - ux(4.0), th - ux(4.0), pcol(key), 45.0, ux(7.0), 0.16 * aa)
+            stext(name, lx, ly, 14.0, key, aa)
+        } else {
+            if hov == 1 {
+                px_outline(xx, ty, w, th, pcol(key), 0.75 * aa)
+                stext(name, lx, ly, 14.0, key, 0.85 * aa)
+            } else {
+                px_outline(xx, ty, w, th, pcol("ink"), 0.4 * aa)
+                stext(name, lx, ly, 14.0, "ink", 0.75 * aa)
+            }
+        }
+        if click_() {
+            if hov == 1 {
+                st_set("tab", i)
+                ui_click()
+            }
+        }
+        bind xx = xx + w + uxs(8.0)
+        bind i = i + 1
+    }
+    return xx
+}
+
+fn draw_titleplate(x, y, aa) {
+    word("IPLING", x, y, 28.0, "mod", aa)
+    bind tx = x + word_w("IPLING", 28.0) + ux(24.0)
+    bind live = "LIVE"
+    if st_get("t_now", 0.0) - st_get("s_fresh", 0.0 - 99.0) > 6.0 { bind live = "WAITING" }
+    stext("IP AND NETWORK INSTRUMENT . " + st_get("os_name", "") + " . " + live, tx, y + ux(2.0), 12.0, "ink", 0.8 * aa)
+    # the interface carrying the default route
+    bind line2 = "NO INTERFACE YET"
+    bind n = st_llen("i_name")
+    bind i = 0.0
+    while i < n {
+        bind gw = st_lget("i_gw", i)
+        if len(gw) > 0 {
+            if gw != "0.0.0.0" {
+                bind line2 = str_upper(clipn(ascii_name(st_lget("i_name", i), st_lget("i_desc", i)), 22)) + " . " + st_lget("i_ip", i) + " . GW " + gw + " . " + fmtint(st_get("s_hosts", 0.0)) + " HOSTS"
+            }
+        }
+        bind i = i + 1.0
+    }
+    stext(line2, tx, y + ux(4.0) + tsize(17.0), 12.0, "ink", 0.7 * aa)
+    return 0
+}
+
+# ---------- controls ----------
+fn ctl_toggle(x, y, label, key, aa) {
+    bind on = st_get(key, 1.0)
+    bind c = pcol("ctl")
+    if on < 1.0 { bind c = pcol("ink") }
+    bind b = uxs(14.0)
+    bind w = stext_w(label, 11.0) + ux(30.0)
+    bind hov = hitrect(mx_(), my_(), x - ux(4.0), y - ux(4.0), w, b + ux(8.0))
+    outline_k(snapx(x), snapx(y), b, b, strokes(), c, aa)
+    if on >= 1.0 {
+        px_hatch(snapx(x) + ux(2.0), snapx(y) + ux(2.0), b - ux(4.0), b - ux(4.0), c, 45.0, ux(3.0), 0.8 * aa)
+        px_hatch(snapx(x) + ux(2.0), snapx(y) + ux(2.0), b - ux(4.0), b - ux(4.0), c, 315.0, ux(3.0), 0.8 * aa)
+    }
+    bind lk = "ctl"
+    if on < 1.0 { bind lk = "ink" }
+    stext(label, x + ux(20.0), y + (b - tsize(11.0)) * 0.5, 11.0, lk, 0.9 * aa)
+    if click_() {
+        if hov == 1 {
+            st_set(key, 1.0 - on)
+            ui_click()
+        }
+    }
+    return w
+}
+
+fn ctl_steps(x, y, label, key, maxv, dflt, aa) {
+    bind cur = st_get(key, dflt)
+    bind sp = tsize(16.0)
+    bind i = 0.0
+    while i <= maxv {
+        bind tx = x + i * sp
+        bind k = "ink"
+        if i == cur { bind k = "ctl" }
+        bind hov = hitrect(mx_(), my_(), tx - ux(2.0), y - ux(4.0), sp, tsize(12.0) + ux(8.0))
+        if hov == 1 {
+            if i != cur { bind k = "ctl" }
+        }
+        tile(num_str(i), tx, y, 12.0, k, aa)
+        if click_() {
+            if hov == 1 {
+                st_set(key, i)
+                ui_click()
+            }
+        }
+        bind i = i + 1
+    }
+    stext(label, x + (maxv + 1.0) * sp + ux(6.0), y + ux(1.0), 11.0, "ink", 0.8 * aa)
+    return (maxv + 1.0) * sp + ux(16.0) + stext_w(label, 11.0)
+}
+
+fn steps_w(label, maxv) { return (maxv + 1.0) * tsize(16.0) + ux(16.0) + stext_w(label, 11.0) }
+
+fn draw_controls(wdt, hdr_end, aa) {
+    bind w1 = stext_w("SOUND", 11.0) + stext_w("PACKETS", 11.0) + stext_w("LABELS", 11.0) + ux(110.0)
+    bind w2 = steps_w("TXT", 2.0) + steps_w("SPD", 4.0) + steps_w("VOL", 6.0)
+    bind pw = w1
+    if w2 > pw { bind pw = w2 }
+    bind x = snapx(wdt - pw - ux(40.0))
+    if x < hdr_end { return 0 }
+    bind y = snapx(ux(24.0))
+    bind pp = tsize(18.0)
+    bind ph = pp * 2.0 + ux(26.0)
+    px_rect(x - uxs(8.0), y - uxs(6.0), snapx(pw + ux(16.0)), snapx(ph + ux(12.0)), 0.0, 0.74)
+    px_outline(x - uxs(8.0), y - uxs(6.0), snapx(pw + ux(16.0)), snapx(ph + ux(12.0)), pcol("ink"), 0.9 * aa)
+    px_outline(x - uxs(13.0), y - uxs(11.0), snapx(pw + ux(26.0)), snapx(ph + ux(22.0)), pcol("ink"), 0.5 * aa)
+    word("CONTROLS", x, y + ux(2.0), 11.0, "mod", aa)
+    bind ry = y + pp + ux(2.0)
+    bind xx = x
+    bind xx = xx + ctl_toggle(xx, ry, "SOUND", "p_sound", aa)
+    bind xx = xx + ctl_toggle(xx, ry, "PACKETS", "p_packets", aa)
+    ctl_toggle(xx, ry, "LABELS", "p_labels", aa)
+    bind ry2 = ry + pp + ux(2.0)
+    bind sx1 = x
+    bind sx2 = sx1 + steps_w("TXT", 2.0)
+    bind sx3 = sx2 + steps_w("SPD", 4.0)
+    ctl_steps(sx1, ry2, "TXT", "p_txt", 2.0, 1.0, aa)
+    ctl_steps(sx2, ry2, "SPD", "p_speed", 4.0, 2.0, aa)
+    ctl_steps(sx3, ry2, "VOL", "p_vol", 6.0, 3.0, aa)
+    return 0
+}
+
+fn lingos_bg_mode() {
+    if st_get("os_win", 1.0) > 0.5 { return 0 }
+    # minimized on LingOS: with the sound on, "audio" turns (every ~33 ms) keep the drones moving and the
+    # chimes / pings on time; with it off, "monitor" turns (every ~250 ms) only keep the data fresh
+    bind want = 2.0
+    if st_get("p_sound", 1.0) > 0.5 && st_get("p_vol", 3.0) > 0.5 { bind want = 1.0 }
+    if st_get("bg_mode", 0.0) != want {
+        st_set("bg_mode", want)
+        if want == 1.0 { os_app_background("audio") } else { os_app_background("monitor") }
+    }
+    return 0
+}
+
+bind start = do {
+    bind mw = monitor_width()
+    bind mh = monitor_height()
+    if mw < 800.0 { bind mw = 1720.0 }
+    if mh < 500.0 { bind mh = 1020.0 }
+    bind ww = round(clampf(mw * 0.9, 1200.0, 3600.0))
+    bind wh = round(clampf(mh * 0.86, 720.0, 2000.0))
+    bind ew = to_number(env_get("IPLING_W", "0"))
+    bind eh = to_number(env_get("IPLING_H", "0"))
+    if ew >= 320.0 {
+        if eh >= 240.0 {
+            bind ww = ew
+            bind wh = eh
+        }
+    }
+    # a phone scales this portrait design to its screen; --size fixes the canvas
+    bind size = str_split(m_arg("--size"), "x")
+    if m_phone_init() > 0.5 {
+        bind ww = 680.0
+        bind wh = 1474.0
+    }
+    if len(size) == 2 {
+        open_window(to_number(list_get(size, 0)), to_number(list_get(size, 1)), "IPLING", 0)
+    } else {
+        open_window(ww, wh, "IPLING", 1)
+    }
+    set_fps(30)
+    set_antialias(1)
+    set_font_antialias(1)
+    pal_init()
+    st_set("fd", font_load("assets/fonts/Daemon.otf", 400.0))
+    st_set("fc", font_load("assets/fonts/Chesilin.ttf", 400.0))
+    bind fe = font_load("C:/Windows/Fonts/consola.ttf", 400.0)
+    if fe < 0.0 { bind fe = font_load("C:/Windows/Fonts/cour.ttf", 400.0) }
+    if fe < 0.0 { bind fe = font_load("/system/fonts/DroidSansMono.ttf", 400.0) }
+    if fe < 0.0 { bind fe = font_load("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 400.0) }
+    if fe < 0.0 { bind fe = font_load("/usr/share/fonts/TTF/DejaVuSansMono.ttf", 400.0) }
+    if fe < 0.0 { bind fe = font_load("/System/Library/Fonts/Supplemental/Courier New.ttf", 400.0) }
+    st_set("fe", fe)
+    st_set("fit_d", 1.55)
+    st_set("voff_d", 0.35)
+    st_set("fit_c", 0.96)
+    st_set("voff_c", 0.25)
+    st_set("voff_e", 0.45)
+    st_set("tscale", 1.3)
+    st_set("p_sound", 1.0)
+    st_set("p_packets", 1.0)
+    st_set("p_labels", 1.0)
+    st_set("p_txt", clampf(to_number(env_get("IPLING_TXT", "1")), 0.0, 2.0))
+    st_set("p_speed", 2.0)
+    st_set("p_vol", clampf(to_number(env_get("IPLING_VOL", "3")), 0.0, 6.0))
+    st_set("tab", to_number(env_get("IPLING_TAB", "0")))
+    st_set("focus", "")
+    st_set("sort_by", "proc")
+    net_start()
+    snd_init()
+    lingos_bg_mode()
+    # a target to start a tool with (IPLING_GO=host), for tests and links
+    bind go = env_get("IPLING_GO", "")
+    if len(go) > 0 { goto_tool(st_get("tab", 0.0), go) }
+    bind autoshot = env_get("IPLING_SHOT", "0")
+    bind tprev = time_now()
+    bind frame = 0.0
+    bind quit = 0.0
+    while window_is_open() && quit < 1.0 {
+        bind t = time_now()
+        bind dt = t - tprev
+        bind tprev = t
+        if dt > 0.25 { bind dt = 0.25 }
+        st_set("t_now", t)
+        st_set("motion", st_get("p_speed", 2.0) / 2.0)
+        net_poll(t)
+        ping_poll(t)
+        trace_poll(t)
+        dns_poll(t)
+        whois_poll(t)
+        if st_get("cap_on", 0.0) > 0.5 { cap_poll(t) }
+
+        bind on_screen = 1.0
+        if st_get("os_win", 1.0) < 0.5 {
+            if !os_app_visible() { bind on_screen = 0.0 }
+        }
+        if on_screen > 0.5 {
+            fill(0, 0, 0)
+            bind wdt = get_width()
+            bind hgt = get_height()
+            bind unit = hgt
+            if wdt * 0.62 < unit { bind unit = wdt * 0.62 }
+            st_set("uscale", clampf(unit / 1080.0, 0.7, 4.0))
+            st_set("tscale", clampf(unit / 980.0, 0.85, 4.4) * 1.3)
+            bind aa = clampf(t * 0.7, 0.0, 1.0)
+            st_set("aa", aa)
+
+            if m_narrow(wdt, hgt) == 1 {
+                # phone / portrait: mobile.ling
+                st_set("narrow", 1.0)
+                m_frame(wdt, hgt, t, dt, aa)
+            } else {
+                st_set("narrow", 0.0)
+                bind mdn = 0.0
+                if mouse_down() { bind mdn = 1.0 }
+                bind clicked = 0.0
+                if mdn == 1.0 {
+                    if st_get("md_prev", 0.0) == 0.0 { bind clicked = 1.0 }
+                }
+                st_set("md_prev", mdn)
+                st_set("in_mx", mouse_x())
+                st_set("in_my", mouse_y())
+                st_set("in_click", clicked)
+                st_set("in_wheel", mouse_scroll())
+
+                framebox(ux(10.0), ux(10.0), wdt - ux(20.0), hgt - ux(20.0), "", "ink", 0.8 * aa)
+                draw_titleplate(ux(30.0), ux(26.0), aa)
+                bind tabs_end = draw_tabs(ux(30.0), ux(100.0), aa)
+                bind tx = ux(30.0) + word_w("IPLING", 28.0) + ux(24.0) + stext_w("IP AND NETWORK INSTRUMENT . WINDOWS . WAITING", 12.0)
+                if tabs_end > tx { bind tx = tabs_end }
+
+                bind tab = st_get("tab", 0.0)
+                if tab == 0.0 { tab_overview(wdt, hgt, t, dt, aa) }
+                if tab == 1.0 { tab_map(wdt, hgt, t, dt, aa) }
+                if tab == 2.0 { tab_conns(wdt, hgt, t, dt, aa) }
+                if tab == 3.0 { tab_ping(wdt, hgt, t, dt, aa) }
+                if tab == 4.0 { tab_trace(wdt, hgt, t, dt, aa) }
+                if tab == 5.0 { tab_dns(wdt, hgt, t, dt, aa) }
+                if tab == 6.0 { tab_whois(wdt, hgt, t, dt, aa) }
+                if tab == 7.0 { tab_packets(wdt, hgt, t, dt, aa) }
+                if tab == 8.0 { tab_iface(wdt, hgt, t, dt, aa) }
+
+                draw_controls(wdt, tx + ux(24.0), aa)
+
+                bind fps = sm("fps", 1.0 / clampf(dt, 0.001, 1.0), dt, 2.0)
+                bind hint = " FPS . 1-9 TABS . - = VOLUME . CLICK A FIELD TO TYPE . ESC QUIT"
+                if len(st_get("focus", "")) > 0 { bind hint = " FPS . TYPING . ENTER RUNS . ESC LEAVES THE FIELD" }
+                stextr(fmtint(fps) + hint, wdt - ux(36.0), hgt - ux(30.0) - tsize(11.0), 11.0, "ink", 0.6 * aa)
+            }
+            # a phone raises its keyboard while a field is being typed into
+            if st_get("m_phone", 0.0) > 0.5 {
+                bind want = 0.0
+                if len(st_get("focus", "")) > 0 { bind want = 1.0 }
+                if want != st_get("kb_up", 0.0) {
+                    st_set("kb_up", want)
+                    keyboard_show(want)
+                }
+            }
+        }
+
+        snd_update(t, dt)
+        lingos_bg_mode()
+
+        # the number keys switch pages only while no field is being typed into
+        if len(st_get("focus", "")) < 1 {
+            if key_pressed("1") { st_set("tab", 0.0) }
+            if key_pressed("2") { st_set("tab", 1.0) }
+            if key_pressed("3") { st_set("tab", 2.0) }
+            if key_pressed("4") { st_set("tab", 3.0) }
+            if key_pressed("5") { st_set("tab", 4.0) }
+            if key_pressed("6") { st_set("tab", 5.0) }
+            if key_pressed("7") { st_set("tab", 6.0) }
+            if key_pressed("8") { st_set("tab", 7.0) }
+            if key_pressed("9") { st_set("tab", 8.0) }
+            if key_pressed("tab") { st_set("tab", (st_get("tab", 0.0) + 1.0) % 9.0) }
+            if key_pressed("escape") { bind quit = 1.0 }
+        } else {
+            if key_pressed("escape") { st_set("focus", "") }
+        }
+        if key_pressed("f12") { screenshot("ipling") }
+        if len(st_get("focus", "")) < 1 {
+            if key_pressed("-") { st_set("p_vol", clampf(st_get("p_vol", 3.0) - 1.0, 0.0, 6.0)) }
+            if key_pressed("=") { st_set("p_vol", clampf(st_get("p_vol", 3.0) + 1.0, 0.0, 6.0)) }
+        }
+        if frame % 90.0 == 0.0 && st_get("os_win", 1.0) > 0.5 { write_file("app.beat", num_str(t)) }
+        if autoshot != "0" {
+            bind shotframe = to_number(autoshot)
+            if shotframe < 75.0 { bind shotframe = 75.0 }
+            if frame == shotframe {
+                screenshot("auto")
+                bind quit = 1.0
+            }
+        }
+        present()
+        bind frame = frame + 1.0
+    }
+    net_stop()
+}

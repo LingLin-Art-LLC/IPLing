@@ -1,0 +1,344 @@
+# ============================================================
+# util.ling — small helpers shared by every IPLing module:
+# numbers, formatting, string scanning, hit tests, the stored
+# history lists, and a stable hash. Only builtins that exist on
+# both the desktop runtime and the LingOS app interpreter.
+# ============================================================
+
+fn clampf(x, lo, hi) {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+# smooth a stored value toward a target (exponential, rate per second)
+fn sm(key, target, dt, rate) {
+    bind v = st_get(key, target)
+    bind k = clampf(dt * rate, 0.0, 1.0)
+    bind v = v + (target - v) * k
+    st_set(key, v)
+    return v
+}
+
+fn fmtint(x) { return num_str(round(x)) }
+fn fmt1(x) { return num_str(round(x * 10.0) / 10.0) }
+
+fn fmtbytes(b) {
+    if b < 1000.0 { return num_str(round(b)) + "B" }
+    if b < 1000000.0 { return num_str(round(b / 1000.0)) + "K" }
+    if b < 1000000000.0 {
+        bind m = b / 1000000.0
+        if m < 10.0 { return fmt1(m) + "M" }
+        return num_str(round(m)) + "M"
+    }
+    bind g = b / 1000000000.0
+    if g < 10.0 { return fmt1(g) + "G" }
+    return num_str(round(g)) + "G"
+}
+
+# a rate in bytes per second as bits, the way links are rated
+fn fmtbits(bps) {
+    bind b = bps * 8.0
+    if b < 1000.0 { return num_str(round(b)) + " B/S" }
+    if b < 1000000.0 { return fmt1(b / 1000.0) + " KBIT/S" }
+    if b < 1000000000.0 { return fmt1(b / 1000000.0) + " MBIT/S" }
+    return fmt1(b / 1000000000.0) + " GBIT/S"
+}
+
+fn fmtrate(bps) { return fmtbytes(bps) + "/S" }
+
+fn fmtms(ms) {
+    if ms < 0.0 { return "--" }
+    if ms < 1.0 { return "<1 MS" }
+    if ms < 10.0 { return fmt1(ms) + " MS" }
+    return fmtint(ms) + " MS"
+}
+
+fn fmtage(sec) {
+    if sec < 60.0 { return fmtint(sec) + "S" }
+    if sec < 3600.0 { return fmtint(floor(sec / 60.0)) + "M" }
+    return fmtint(floor(sec / 3600.0)) + "H"
+}
+
+fn hitrect(mx, my, x, y, w, h) {
+    if mx < x { return 0 }
+    if my < y { return 0 }
+    if mx > x + w { return 0 }
+    if my > y + h { return 0 }
+    return 1
+}
+
+fn has(s, sub) {
+    if len(sub) < 1 { return 0 }
+    if str_find(s, sub) >= 0 { return 1 }
+    return 0
+}
+
+fn begins(s, pre) {
+    bind m = len(pre)
+    if len(s) < m { return 0 }
+    if str_slice(s, 0, m) == pre { return 1 }
+    return 0
+}
+
+# cut to n characters with a tilde
+fn clipn(s, n) {
+    if len(s) <= n { return s }
+    if n < 2 { return str_slice(s, 0, n) }
+    return str_slice(s, 0, n - 1) + "~"
+}
+
+# pad right with spaces to n
+fn padr(s, n) {
+    bind out = s
+    while len(out) < n { bind out = out + " " }
+    return out
+}
+
+fn nl() { return chr(10) }
+
+# a name the English face can draw: the first if it is plain ASCII, else the second
+fn ascii_name(a, b) {
+    bind i = 0
+    while i < len(a) {
+        if ord(str_slice(a, i, 1)) > 126 { return b }
+        bind i = i + 1
+    }
+    return a
+}
+
+# the lines of a file's text, carriage returns and a UTF-8 BOM removed
+fn text_lines(raw) {
+    bind s = str_replace(raw, chr(13), "")
+    if len(s) > 0 {
+        if str_slice(s, 0, 1) == chr(65279) { bind s = str_slice(s, 1, len(s) - 1) }
+    }
+    return str_split(s, nl())
+}
+
+fn field(parts, i) {
+    if i < len(parts) { return list_get(parts, i) }
+    return ""
+}
+
+fn fieldn(parts, i) {
+    if i < len(parts) { return to_number(list_get(parts, i)) }
+    return 0.0
+}
+
+# a stable 0..1 hash of a string
+fn hash01(s) {
+    bind h = hash_str(s)
+    if h > 1.0 { bind h = (h % 1000003.0) / 1000003.0 }
+    if h < 0.0 { bind h = 0.0 - h }
+    return h - floor(h)
+}
+
+# ---------- stored lists (st_l*): histories and logs ----------
+# push v onto list `key`, keeping at most cap entries (trimmed in a batch
+# when it grows to twice that, so the copy is rare)
+fn lpush_cap(key, v, cap) {
+    st_lpush(key, v)
+    bind n = st_llen(key)
+    if n > cap * 2.0 {
+        bind keep = list_new()
+        bind i = n - cap
+        while i < n {
+            bind keep = list_push(keep, st_lget(key, i))
+            bind i = i + 1.0
+        }
+        st_lclear(key)
+        bind i = 0.0
+        while i < len(keep) {
+            st_lpush(key, list_get(keep, i))
+            bind i = i + 1.0
+        }
+    }
+    return 0
+}
+
+# the k-th newest entry of a stored list (k = 0 newest); dflt when absent
+fn lnewest(key, k, dflt) {
+    bind n = st_llen(key)
+    if k >= n { return dflt }
+    return st_lget(key, n - 1.0 - k)
+}
+
+# largest of the newest `cols` values of a stored history
+fn lmax(key, cols) {
+    bind n = st_llen(key)
+    bind m = 0.0
+    bind i = n - cols
+    if i < 0.0 { bind i = 0.0 }
+    while i < n {
+        bind v = st_lget(key, i)
+        if v > m { bind m = v }
+        bind i = i + 1.0
+    }
+    return m
+}
+
+# a "nice" axis ceiling: 1, 2, 5 x 10^k at or above v
+fn nice_ceil(v) {
+    if v <= 0.0 { return 1.0 }
+    bind e = pow(10.0, floor(log10(v)))
+    bind m = v / e
+    if m <= 1.0 { return e }
+    if m <= 2.0 { return 2.0 * e }
+    if m <= 5.0 { return 5.0 * e }
+    return 10.0 * e
+}
+
+# ---------- addresses ----------
+fn is_ipv4(s) {
+    bind p = str_split(s, ".")
+    if len(p) != 4 { return 0 }
+    bind i = 0
+    while i < 4 {
+        bind q = list_get(p, i)
+        if len(q) < 1 { return 0 }
+        if len(q) > 3 { return 0 }
+        bind k = 0
+        while k < len(q) {
+            if str_find("0123456789", str_slice(q, k, 1)) < 0 { return 0 }
+            bind k = k + 1
+        }
+        bind i = i + 1
+    }
+    return 1
+}
+
+fn is_lan(ip) {
+    if begins(ip, "10.") == 1 { return 1 }
+    if begins(ip, "192.168.") == 1 { return 1 }
+    if begins(ip, "169.254.") == 1 { return 1 }
+    if begins(ip, "fe80") == 1 { return 1 }
+    if begins(ip, "fd") == 1 { return 1 }
+    if begins(ip, "172.") == 1 {
+        bind o = to_number(field(str_split(ip, "."), 1))
+        if o >= 16.0 {
+            if o <= 31.0 { return 1 }
+        }
+    }
+    if begins(ip, "100.") == 1 {
+        bind o2 = to_number(field(str_split(ip, "."), 1))
+        if o2 >= 64.0 {
+            if o2 <= 127.0 { return 1 }
+        }
+    }
+    return 0
+}
+
+# Which registry handed out an address, from a built-in first-octet table
+# (no outside lookup): ARIN, RIPE, APNIC, LACNIC, AFRINIC, LAN.
+fn rir_of(ip) {
+    if is_lan(ip) == 1 { return "LAN" }
+    if has(ip, ":") == 1 {
+        bind p = str_lower(str_slice(ip, 0, 2))
+        if p == "24" { return "APNIC" }
+        if p == "26" { return "ARIN" }
+        if p == "2a" { return "RIPE" }
+        if p == "28" { return "LACNIC" }
+        if p == "2c" { return "AFRINIC" }
+        return "ARIN"
+    }
+    bind o = " " + field(str_split(ip, "."), 0) + " "
+    if has(" 2 5 25 31 37 46 51 53 57 62 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 109 141 145 151 176 178 185 188 193 194 195 212 213 217 ", o) == 1 { return "RIPE" }
+    if has(" 1 14 27 36 39 42 43 49 58 59 60 61 101 103 106 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 133 150 153 163 175 180 182 183 202 203 210 211 218 219 220 221 222 223 ", o) == 1 { return "APNIC" }
+    if has(" 177 179 181 186 187 189 190 191 200 201 ", o) == 1 { return "LACNIC" }
+    if has(" 41 102 105 154 196 197 ", o) == 1 { return "AFRINIC" }
+    return "ARIN"
+}
+
+# the design-system hue that carries each registry on every chart
+fn rir_key(r) {
+    if r == "ARIN" { return "call" }
+    if r == "RIPE" { return "fn" }
+    if r == "APNIC" { return "lit" }
+    if r == "LACNIC" { return "ctl" }
+    if r == "AFRINIC" { return "bind" }
+    return "mod"
+}
+
+# the map's compass: each registry owns a sector (clock angle, radians)
+fn rir_phi(r) {
+    if r == "ARIN" { return 4.71 }
+    if r == "RIPE" { return 0.35 }
+    if r == "APNIC" { return 1.75 }
+    if r == "LACNIC" { return 3.6 }
+    if r == "AFRINIC" { return 2.75 }
+    return 5.6
+}
+
+# a latency in ms as a design-system hue: green near, through yellow, to red
+fn ms_key(ms) {
+    if ms < 0.0 { return "ink" }
+    if ms < 20.0 { return "ctl" }
+    if ms < 60.0 { return "call" }
+    if ms < 120.0 { return "bind" }
+    if ms < 220.0 { return "lit" }
+    return "asm"
+}
+
+# TCP states as a hue
+fn state_key(s) {
+    if s == "Established" { return "ctl" }
+    if s == "TimeWait" { return "ink" }
+    if s == "CloseWait" { return "lit" }
+    if s == "SynSent" { return "bind" }
+    if s == "FinWait1" { return "fn" }
+    if s == "FinWait2" { return "fn" }
+    if s == "LastAck" { return "asm" }
+    return "mod"
+}
+
+fn state_short(s) {
+    if s == "Established" { return "EST" }
+    if s == "TimeWait" { return "TIME-W" }
+    if s == "CloseWait" { return "CLOSE-W" }
+    if s == "SynSent" { return "SYN" }
+    if s == "SynReceived" { return "SYN-R" }
+    if s == "FinWait1" { return "FIN-W1" }
+    if s == "FinWait2" { return "FIN-W2" }
+    if s == "LastAck" { return "LAST-ACK" }
+    if s == "Closing" { return "CLOSING" }
+    return str_upper(s)
+}
+
+# well-known service names for ports, for tables and the inspector
+fn port_name(p) {
+    bind n = to_number(p)
+    if n == 443.0 { return "HTTPS" }
+    if n == 80.0 { return "HTTP" }
+    if n == 53.0 { return "DNS" }
+    if n == 853.0 { return "DOT" }
+    if n == 22.0 { return "SSH" }
+    if n == 21.0 { return "FTP" }
+    if n == 25.0 { return "SMTP" }
+    if n == 587.0 { return "SUBMIT" }
+    if n == 465.0 { return "SMTPS" }
+    if n == 993.0 { return "IMAPS" }
+    if n == 143.0 { return "IMAP" }
+    if n == 995.0 { return "POP3S" }
+    if n == 123.0 { return "NTP" }
+    if n == 3389.0 { return "RDP" }
+    if n == 5228.0 { return "GCM" }
+    if n == 5222.0 { return "XMPP" }
+    if n == 3478.0 { return "STUN" }
+    if n == 1935.0 { return "RTMP" }
+    if n == 8080.0 { return "HTTP-ALT" }
+    if n == 8443.0 { return "HTTPS-ALT" }
+    if n == 445.0 { return "SMB" }
+    if n == 139.0 { return "NETBIOS" }
+    if n == 137.0 { return "NETBIOS" }
+    if n == 5353.0 { return "MDNS" }
+    if n == 1900.0 { return "SSDP" }
+    if n == 67.0 { return "DHCP" }
+    if n == 68.0 { return "DHCP" }
+    if n == 51820.0 { return "WIREGUARD" }
+    if n == 1194.0 { return "OPENVPN" }
+    if n == 135.0 { return "RPC" }
+    if n == 5040.0 { return "CDP" }
+    if n == 7680.0 { return "WUDO" }
+    return ""
+}

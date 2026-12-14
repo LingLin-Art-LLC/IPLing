@@ -1,0 +1,30 @@
+# Windows starts its PowerShell collectors with proc_start (the small "proc" feature).
+ling-features-win = ["proc"]
+
+[spirit]
+name = "ipling"
+kind = "ui"
+version = "0.3.0"
+repository = "https://github.com/LingLin-Art-LLC/IPLing"
+icon = "assets/icon.svg"
+# "LingOS" + "rpi5" are load-bearing: the on-device package manager greps the description for them.
+description = "IP and networking instrument in the Ling Design System: live connections on a latency-space map, connection table, ping sonar, traceroute, DNS, WHOIS, packet inspector and interfaces, each page with its own voice. A LingOS app for x86-64 and rpi5: on LingOS the kernel's network monitor feeds every tab (connections, RTTs, ARP, counters, ping, traceroute, DNS, WHOIS, packet headers)."
+entry = "main.ling"
+# Same entry on LingOS: net_start sees no tm_sys_os there and reads the kernel's network monitor (os_net_*).
+entry_os = "main.ling"
+graphics = true
+portable = "."
+pack = true
+targets = ["web", "win", "lin", "mac", "macarm", "pios", "lingos", "lingos-rpi", "android", "ios"]
+includes = ["*.ling", "assets/fonts/*", "collector.ps1", "ping.ps1", "trace.ps1", "dns.ps1", "whois.ps1", "capture.ps1"]
+includes_os = ["assets/fonts/Daemon.otf", "assets/fonts/Chesilin.ttf"]
+
+[realm]
+language = "en"
+level = "铁"
+source = "ling"
+
+[root]
+core = { version = "2030.1", language = "en" }
+
+[depends]

@@ -1,0 +1,1268 @@
+# ============================================================
+# tabs_tools.ling — the tool pages: PING, TRACE, DNS, WHOIS,
+# PACKETS and IFACE. Each tool has a target field (click it, type,
+# Enter) and a run button; results stream in while the job runs.
+# ============================================================
+
+# the field and run button every tool page starts with; 1 = run
+fn toolbar(y, skey, hint, key, label, aa) {
+    bind x = ux(30.0)
+    bind w = get_width() * 0.36
+    bind go = inputfield(x, y, w, skey, hint, key, aa)
+    if button(x + w + ux(14.0), y + ux(2.0), label, key, aa) == 1 { bind go = 1 }
+    if go == 1 {
+        if len(str_trim(st_get(skey, ""))) < 1 { bind go = 0 }
+    }
+    return go
+}
+
+fn status_line(x, y, txt, key, aa) {
+    stext(txt, x, y, 11.0, key, 0.85 * aa)
+    return 0
+}
+
+# the LingOS path test, shared by the tool pages there
+fn pathtest_panel(x, y, w, h, aa) {
+    panelbox(x, y, w, h, "LINGOS PATH TEST", "mod", aa)
+    if button(x + ux(16.0), y + ux(18.0), "RUN THE TEST", "mod", aa) == 1 { pathtest_run() }
+    bind txt = st_get("pt_text", "")
+    if len(txt) < 1 {
+        stext("THE KERNEL TRIES ARP, TCP, DNS AND HTTPS IN TURN", x + ux(16.0), y + ux(60.0), 11.0, "ink", 0.7 * aa)
+        return 0
+    }
+    bind lines = text_lines(txt)
+    bind lp = tsize(16.0)
+    bind i = 0
+    bind yy = y + ux(60.0)
+    while i < len(lines) {
+        bind ln = str_trim(list_get(lines, i))
+        if len(ln) > 0 {
+            if yy < y + h - lp {
+                bind lo = str_lower(ln)
+                bind good = has(lo, "ok") + has(lo, "connected")
+                bind fail = has(lo, "no ") + has(lo, "fail") + has(lo, "none")
+                bind key = "ink"
+                if good > 0 { bind key = "ctl" }
+                if fail > 0 { bind key = "asm" }
+                lamp(x + ux(22.0), yy + tsize(10.0) * 0.5, good > 0 || fail > 0, key, aa)
+                etext(clipn(ln, 90), x + ux(36.0), yy, 11.0, key, aa)
+                bind yy = yy + lp
+            }
+        }
+        bind i = i + 1
+    }
+    return 0
+}
+
+# ---------- PING ----------
+fn tab_ping(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    if toolbar(top + ux(6.0), "in_ping", "HOST OR ADDRESS, THEN ENTER", "ctl", "PING", aa) == 1 { ping_begin(str_trim(st_get("in_ping", ""))) }
+    bind run = job_running("ping")
+    bind sx = ux(30.0) + wdt * 0.36 + ux(14.0) + button_w("PING") + ux(16.0)
+    if run {
+        if button(sx, top + ux(8.0), "STOP", "asm", aa) == 1 { job_kill("ping") }
+    }
+    bind tgt = st_get("pg_target", "")
+    bind sy = top + ux(50.0)
+    if len(st_get("pg_err", "")) > 0 {
+        status_line(ux(30.0), sy, st_get("pg_err", ""), "asm", aa)
+    } else {
+        if len(tgt) > 0 {
+            bind word2 = "STOPPED"
+            if run { bind word2 = "RUNNING . EVERY 0.5 S" }
+            status_line(ux(30.0), sy, "PING " + str_upper(tgt) + " [" + st_get("pg_dst", "...") + "] . " + word2, "ctl", aa)
+        } else {
+            status_line(ux(30.0), sy, "ICMP ECHO, TWO A SECOND. THE MAP, CONNS AND TRACE PAGES CAN START ONE TOO", "ink", aa)
+        }
+    }
+    bind cy = sy + ux(30.0)
+    bind ch = (hgt - cy - ux(60.0)) * 0.58
+    bind cw = wdt * 0.62
+    panelbox(ux(30.0), cy, cw, ch, "ROUND TRIP . LAST 60 S", "ctl", aa)
+    rtt_trace(ux(46.0), cy + ux(20.0), cw - ux(32.0), ch - ux(36.0), "pg_rtt", 120.0, aa)
+    # sonar
+    bind scx = ux(30.0) + cw + (wdt - ux(30.0) - cw) * 0.5
+    bind sr = ch * 0.46
+    if (wdt - cw - ux(80.0)) * 0.46 < sr { bind sr = (wdt - cw - ux(80.0)) * 0.46 }
+    sonar(scx, cy + ch * 0.5, sr, t, dt, aa)
+    # stats and the histogram
+    bind by = cy + ch + ux(30.0)
+    bind bh = hgt - by - ux(60.0)
+    if net_full() == false {
+        pathtest_panel(ux(30.0), by, wdt - ux(66.0), bh, aa)
+        return 0
+    }
+    panelbox(ux(30.0), by, cw * 0.44, bh, "STATISTICS", "ctl", aa)
+    bind n = st_get("pg_n", 0.0)
+    bind okn = st_get("pg_ok", 0.0)
+    bind lost = st_get("pg_lost", 0.0)
+    bind loss = 0.0
+    if n > 0.0 { bind loss = lost / n * 100.0 }
+    bind avg = 0.0 - 1.0
+    if okn > 0.0 { bind avg = st_get("pg_sum", 0.0) / okn }
+    bind lp = tsize(17.0)
+    bind kx = ux(46.0)
+    bind ky = by + ux(20.0)
+    kv(kx, ky, "SENT", fmtint(n), "ctl", aa)
+    bind lk = "ctl"
+    if loss > 0.5 { bind lk = "lit" }
+    if loss > 5.0 { bind lk = "asm" }
+    kv(kx, ky + lp, "LOST", fmtint(lost) + " . " + fmt1(loss) + "%", lk, aa)
+    kv(kx, ky + lp * 2.0, "MIN AVG MAX", fmtms(st_get("pg_min", 0.0 - 1.0)) + " . " + fmtms(avg) + " . " + fmtms(st_get("pg_max", 0.0 - 1.0)), ms_key(avg), aa)
+    kv(kx, ky + lp * 3.0, "JITTER", fmtms(st_get("pg_jit", 0.0)), "bind", aa)
+    bind ttl = st_get("pg_ttl", 0.0)
+    if ttl > 0.0 {
+        bind init = 64.0
+        if ttl > 64.0 { bind init = 128.0 }
+        if ttl > 128.0 { bind init = 255.0 }
+        kv(kx, ky + lp * 4.0, "TTL", fmtint(ttl) + " . ABOUT " + fmtint(init - ttl) + " HOPS", "fn", aa)
+    }
+    bind avgms = avg
+    if avgms > 0.0 { kv(kx, ky + lp * 5.0, "REACH", "AT MOST " + fmtint(avgms * 100.0) + " KM OF FIBRE", "ink", aa) }
+    # loss strip: one cell per probe, last 60
+    bind lx = ux(30.0) + cw * 0.44 + ux(20.0)
+    bind lw = cw * 0.56 - ux(20.0)
+    panelbox(lx, by, lw, bh, "REPLIES BY TIME", "call", aa)
+    ping_hist(lx + ux(16.0), by + ux(20.0), lw - ux(32.0), bh - ux(40.0), aa)
+    # right bottom: per-probe strip
+    bind rx = ux(30.0) + cw + ux(26.0)
+    bind rw = wdt - rx - ux(36.0)
+    panelbox(rx, by, rw, bh, "LAST 60 PROBES", "ink", aa)
+    probe_strip(rx + ux(16.0), by + ux(22.0), rw - ux(32.0), bh - ux(40.0), aa)
+    return 0
+}
+
+# a round-trip trace with losses as red strokes
+fn rtt_trace(x, y, w, h, name, cols, aa) {
+    bind cink = pcol("ink")
+    bind n = st_llen(name)
+    bind vmax = nice_ceil(lmax(name, cols) * 1.15)
+    if vmax < 10.0 { bind vmax = 10.0 }
+    px_outline(snapx(x), snapx(y), snapx(w), snapx(h), cink, 0.4 * aa)
+    bind g = 1.0
+    while g < 4.0 {
+        bind gy = snapx(y + h * g / 4.0)
+        bind gx = x + ux(2.0)
+        while gx < x + w - ux(2.0) {
+            px_line(gx, gy, gx + ux(2.0), gy, cink, 0.22 * aa)
+            bind gx = gx + ux(7.0)
+        }
+        stext(fmtms(vmax * (4.0 - g) / 4.0), x + ux(4.0), gy - tsize(10.0), 9.0, "ink", 0.55 * aa)
+        bind g = g + 1.0
+    }
+    bind step = w / (cols - 1.0)
+    bind have = 0
+    bind px0 = 0.0
+    bind py0 = 0.0
+    bind i = 0.0
+    while i < cols {
+        bind idx = n - cols + i
+        if idx >= 0.0 {
+            bind v = st_lget(name, idx)
+            bind qx = x + i * step
+            if v < 0.0 {
+                px_line(qx, y + ux(2.0), qx, y + h - ux(2.0), pcol("asm"), 0.7 * aa)
+                bind have = 0
+            } else {
+                bind f = clampf(v / vmax, 0.0, 1.0)
+                bind qy = y + h - f * (h - ux(4.0))
+                bind key = ms_key(v)
+                px_line(qx, y + h - 1.0, qx + ux(3.0), qy + ux(2.0), pcol(key), (0.15 + f * 0.3) * aa)
+                if have == 1 {
+                    px_line(px0, py0, qx, qy, pcol(key), aa)
+                    px_line(px0, py0 + 1.0, qx, qy + 1.0, pcol(key), 0.5 * aa)
+                }
+                bind px0 = qx
+                bind py0 = qy
+                bind have = 1
+            }
+        }
+        bind i = i + 1.0
+    }
+    if have == 1 { px_disc(px0, py0, ux(3.0), pcol("ctl"), aa) }
+    if n < 1.0 { stextc("NO PROBES YET", x + w * 0.5, y + h * 0.5, 12.0, "ink", 0.5 * aa) }
+    return 0
+}
+
+# sonar: log rings, a sweeping arm, the newest reply as a fading blip
+fn sonar(cx, cy, r, t, dt, aa) {
+    bind c = pcol("ctl")
+    dialbezel(cx, cy, r, "ctl", 0.8 * aa)
+    bind rings = [1.0, 10.0, 50.0, 100.0, 300.0]
+    bind k = 0
+    while k < 5 {
+        bind rr = rmap(list_get(rings, k), r * 0.82)
+        setcola(pcol("ink"), 0.35 * aa)
+        arcpx(cx, cy, rr, 0.0, 6.2831853)
+        stext(fmtint(list_get(rings, k)), cx + ux(3.0), cy - rr - tsize(9.0), 8.0, "ink", 0.5 * aa)
+        bind k = k + 1
+    }
+    bind sweep = st_get("sn_ph", 0.0) + dt * 1.4 * st_get("motion", 1.0)
+    st_set("sn_ph", sweep)
+    bind ph = sweep % 6.2831853
+    bind j = 0
+    while j < 10 {
+        bind pp = ph - j * 0.05
+        px_line(cx, cy, ckx(cx, r * 0.82, pp), cky(cy, r * 0.82, pp), c, (0.6 - j * 0.055) * aa)
+        bind j = j + 1
+    }
+    # the newest replies as blips at their range, placed along the sweep that saw them
+    bind n = st_llen("pg_rtt")
+    bind m = 0.0
+    while m < 24.0 {
+        if m < n {
+            bind v = lnewest("pg_rtt", m, 0.0 - 1.0)
+            bind pb = (st_get("pg_n", 0.0) - m) * 0.61803 * 6.2831853
+            bind fade = 1.0 - m / 24.0
+            if v >= 0.0 {
+                bind rr = rmap(v, r * 0.82)
+                node(ms_key(v), ckx(cx, rr, pb), cky(cy, rr, pb), ux(3.0) + ux(3.0) * fade, 2.0, fade * aa)
+            } else {
+                bind rr = r * 0.84
+                px_disc(ckx(cx, rr, pb), cky(cy, rr, pb), ux(3.0), pcol("asm"), fade * aa)
+            }
+        }
+        bind m = m + 1.0
+    }
+    bind last = st_get("pg_last", 0.0 - 1.0)
+    px_rect(snapx(cx - ux(46.0)), snapx(cy - tsize(12.0)), uxs(92.0), snapx(tsize(26.0)), 0.0, 0.8)
+    stextc(fmtms(last), cx, cy - tsize(9.0), 16.0, ms_key(last), aa)
+    return 0
+}
+
+fn ping_hist(x, y, w, h, aa) {
+    bind mx = 1.0
+    bind b = 0
+    while b < 12 {
+        bind v = st_get("pg_b" + num_str(b), 0.0)
+        if v > mx { bind mx = v }
+        bind b = b + 1
+    }
+    bind bw = w / 12.0
+    bind b = 0
+    while b < 12 {
+        bind v = st_get("pg_b" + num_str(b), 0.0)
+        bind lo = pow(10.0, b / 4.0)
+        bind key = ms_key(lo)
+        bind bh = (h - tsize(12.0)) * v / mx
+        bind bx = x + b * bw
+        if v > 0.0 {
+            px_outline(snapx(bx + ux(2.0)), snapx(y + h - tsize(12.0) - bh), snapx(bw - ux(4.0)), snapx(bh), pcol(key), 0.9 * aa)
+            px_hatch(snapx(bx + ux(3.0)), snapx(y + h - tsize(12.0) - bh + 1.0), snapx(bw - ux(6.0)), snapx(bh - 2.0), pcol(key), 45.0, ux(4.0), 0.55 * aa)
+        }
+        if b % 2 == 0 { stextc(fmtint(lo), bx + bw * 0.5, y + h - tsize(10.0), 8.0, "ink", 0.7 * aa) }
+        bind b = b + 1
+    }
+    return 0
+}
+
+fn probe_strip(x, y, w, h, aa) {
+    bind cols = 12.0
+    bind rows = 5.0
+    bind cw = w / cols
+    bind chh = h / rows
+    bind n = st_llen("pg_rtt")
+    bind k = 0.0
+    while k < cols * rows {
+        bind idx = n - cols * rows + k
+        bind gx = x + (k % cols) * cw
+        bind gy = y + floor(k / cols) * chh
+        if idx >= 0.0 {
+            bind v = st_lget("pg_rtt", idx)
+            if v < 0.0 {
+                px_outline(snapx(gx + 1.0), snapx(gy + 1.0), snapx(cw - 2.0), snapx(chh - 2.0), pcol("asm"), aa)
+                px_line(gx + ux(3.0), gy + ux(3.0), gx + cw - ux(3.0), gy + chh - ux(3.0), pcol("asm"), aa)
+                px_line(gx + cw - ux(3.0), gy + ux(3.0), gx + ux(3.0), gy + chh - ux(3.0), pcol("asm"), aa)
+            } else {
+                bind key = ms_key(v)
+                bind den = 1.0 + floor(clampf(log10(1.0 + v) / 2.6, 0.0, 0.999) * 4.0)
+                bind sp = ux(2.6) * den_mul(5.0 - den)
+                px_outline(snapx(gx + 1.0), snapx(gy + 1.0), snapx(cw - 2.0), snapx(chh - 2.0), pcol(key), 0.7 * aa)
+                px_hatch(snapx(gx + 2.0), snapx(gy + 2.0), snapx(cw - 4.0), snapx(chh - 4.0), pcol(key), 45.0, sp, 0.6 * aa)
+            }
+        } else {
+            px_outline(snapx(gx + 1.0), snapx(gy + 1.0), snapx(cw - 2.0), snapx(chh - 2.0), pcol("ink"), 0.15 * aa)
+        }
+        bind k = k + 1.0
+    }
+    return 0
+}
+
+# ---------- TRACE ----------
+fn hop_avg(i) {
+    bind s = 0.0
+    bind c = 0.0
+    bind k = 1
+    while k <= 3 {
+        bind v = st_lget("tr_r" + num_str(k), i)
+        if v >= 0.0 {
+            bind s = s + v
+            bind c = c + 1.0
+        }
+        bind k = k + 1
+    }
+    if c < 1.0 { return 0.0 - 1.0 }
+    return s / c
+}
+
+fn tab_trace(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    if toolbar(top + ux(6.0), "in_trace", "HOST OR ADDRESS, THEN ENTER", "bind", "TRACE", aa) == 1 { trace_begin(str_trim(st_get("in_trace", ""))) }
+    trace_poll(t)
+    bind sy = top + ux(50.0)
+    bind hops = st_llen("tr_ip")
+    if len(st_get("tr_err", "")) > 0 {
+        status_line(ux(30.0), sy, st_get("tr_err", ""), "asm", aa)
+    } else {
+        if len(st_get("tr_target", "")) > 0 {
+            bind word2 = "PROBING HOP " + fmtint(hops + 1.0)
+            if st_get("tr_done", 0.0) > 0.5 {
+                bind word2 = "NOT REACHED IN " + fmtint(hops) + " HOPS"
+                if st_get("tr_reached", 0.0) > 0.5 { bind word2 = "REACHED IN " + fmtint(hops) + " HOPS" }
+            }
+            status_line(ux(30.0), sy, "TRACE " + str_upper(st_get("tr_target", "")) + " [" + st_get("tr_dst", "...") + "] . " + word2, "bind", aa)
+        } else {
+            status_line(ux(30.0), sy, "ICMP WITH RISING TTL, THREE PROBES A HOP, EACH HOP NAMED BY REVERSE DNS", "ink", aa)
+        }
+    }
+    bind cy = sy + ux(30.0)
+    bind ch = hgt - cy - ux(60.0)
+    bind lw = wdt * 0.6
+    panelbox(ux(30.0), cy, lw, ch, "HOPS", "bind", aa)
+    if net_full() == false {
+        pathtest_panel(ux(30.0) + lw + ux(26.0), cy, wdt - lw - ux(92.0), ch, aa)
+        return 0
+    }
+    # the ladder
+    bind lx = ux(46.0)
+    bind lp = tsize(20.0)
+    if hops > 0.0 {
+        bind lpmax = (ch - ux(40.0)) / hops
+        if lpmax < lp { bind lp = lpmax }
+    }
+    if lp < tsize(12.0) { bind lp = tsize(12.0) }
+    bind ax0 = lx + lw * 0.46
+    bind axw = lw * 0.34
+    # log axis 1..500 ms
+    bind ay = cy + ux(18.0)
+    bind marks = [1.0, 10.0, 50.0, 100.0, 300.0]
+    bind k = 0
+    while k < 5 {
+        bind mv = list_get(marks, k)
+        bind ax = ax0 + axw * log10(mv) / log10(500.0)
+        dashline(ax, ay + tsize(12.0), ax, cy + ch - ux(14.0), pcol("ink"), 0.2 * aa)
+        stextc(fmtint(mv), ax, ay, 9.0, "ink", 0.6 * aa)
+        bind k = k + 1
+    }
+    bind prev = 0.0
+    bind i = 0.0
+    while i < hops {
+        bind yy = ay + tsize(16.0) + i * lp
+        if yy < cy + ch - lp {
+            bind ip = st_lget("tr_ip", i)
+            bind nm = st_lget("tr_name", i)
+            bind avg = hop_avg(i)
+            bind key = "ink"
+            if len(ip) > 0 { bind key = rir_key(rir_of(ip)) }
+            bind hov = hitrect(mx_(), my_(), lx, yy - ux(2.0), lw - ux(32.0), lp)
+            if hov == 1 {
+                px_rect(snapx(lx - ux(4.0)), snapx(yy - ux(3.0)), snapx(lw - ux(24.0)), snapx(lp), pcol("mod"), 0.12 * aa)
+                if len(ip) > 0 {
+                    if click_() { goto_tool(6.0, ip) }
+                }
+            }
+            stext(fmtint(i + 1.0), lx, yy, 11.0, "bind", aa)
+            if len(ip) > 0 {
+                node(key, lx + tsize(30.0), yy + tsize(11.0) * 0.5, ux(4.0), 2.0, aa)
+                bind label = ip
+                if len(nm) > 0 { bind label = ip + "  " + nm }
+                stext(clipn(label, floor((ax0 - lx - tsize(48.0)) / tsize(7.0))), lx + tsize(42.0), yy, 10.5, key, aa)
+            } else {
+                stext("*  *  *   NO ANSWER", lx + tsize(42.0), yy, 10.5, "ink", 0.6 * aa)
+            }
+            # the three probes and the average bar
+            if avg >= 0.0 {
+                bind bx = ax0 + axw * clampf(log10(1.0 + avg) / log10(500.0), 0.0, 1.0)
+                hbar(ax0, yy + ux(2.0), bx - ax0, tsize(10.0), 1.0, ms_key(avg), 0.75 * aa)
+                bind k = 1
+                while k <= 3 {
+                    bind v = st_lget("tr_r" + num_str(k), i)
+                    if v >= 0.0 {
+                        bind qx = ax0 + axw * clampf(log10(1.0 + v) / log10(500.0), 0.0, 1.0)
+                        bind dp = mkngon(qx, yy + tsize(11.0) * 0.5, ux(4.0), 4.0, 0.0)
+                        poly_outline(dp, pcol(ms_key(v)), aa)
+                    }
+                    bind k = k + 1
+                }
+                bind dl = avg - prev
+                bind dk = "ink"
+                if dl > 20.0 { bind dk = "lit" }
+                if dl > 60.0 { bind dk = "asm" }
+                stextr(fmtms(avg), lx + lw - ux(40.0), yy, 10.0, ms_key(avg), aa)
+                if i > 0.0 {
+                    if dl > 0.5 { stext("+" + fmtint(dl), ax0 + axw + ux(14.0), yy, 9.0, dk, 0.85 * aa) }
+                }
+                bind prev = avg
+            }
+        }
+        bind i = i + 1.0
+    }
+    if hops < 1.0 {
+        if len(st_get("tr_target", "")) > 0 { stext("WAITING FOR THE FIRST HOP", lx, ay + tsize(20.0), 12.0, "ink", 0.6 * aa) }
+    }
+    # the path, drawn as a chain from home to the far end
+    bind px = ux(30.0) + lw + ux(26.0)
+    bind pw = wdt - px - ux(36.0)
+    framebox(px, cy, pw, ch, "PATH", "ink", 0.75 * aa)
+    path_chain(px + ux(30.0), cy + ux(34.0), pw - ux(60.0), ch - ux(70.0), t, aa)
+    return 0
+}
+
+# home at the top, hops zig-zag down, the destination at the bottom;
+# gaps (no answer) are dashed; packets run along answered links
+fn path_chain(x, y, w, h, t, aa) {
+    bind hops = st_llen("tr_ip")
+    bind n = hops + 1.0
+    if n < 2.0 { bind n = 2.0 }
+    bind stepy = h / (n - 1.0)
+    bind px0 = x + w * 0.5
+    bind py0 = y
+    node("mod", px0, py0, ux(9.0), 3.0, aa)
+    stext("HOME", px0 + ux(16.0), py0 - tsize(10.0) * 0.5, 10.0, "mod", aa)
+    bind i = 0.0
+    while i < hops {
+        bind ip = st_lget("tr_ip", i)
+        bind side = 0.18
+        if (i % 2.0) == 0.0 { bind side = 0.82 }
+        bind qx = x + w * side
+        bind qy = y + stepy * (i + 1.0)
+        if len(ip) > 0 {
+            bind key = rir_key(rir_of(ip))
+            bind avg = hop_avg(i)
+            connector(px0, py0, qx, qy, key, 1, 0.8 * aa)
+            if st_get("p_packets", 1.0) > 0.5 { packets("tr" + num_str(i), px0, py0, qx, qy, key, 1.0, t, 0.8 * aa) }
+            bind last = 0
+            if i == hops - 1.0 { bind last = 1 }
+            bind r = ux(6.0)
+            if last == 1 {
+                if st_get("tr_reached", 0.0) > 0.5 { bind r = ux(10.0) }
+            }
+            node(key, qx, qy, r, 2.0 + last * 2.0, aa)
+            bind lab = ip
+            if len(st_lget("tr_name", i)) > 0 { bind lab = clipn(st_lget("tr_name", i), 28) }
+            bind tx = qx + ux(14.0)
+            if side > 0.5 { bind tx = qx - ux(14.0) - stext_w(clipn(str_upper(lab), 28), 9.0) }
+            stext(clipn(str_upper(lab), 28), tx, qy - tsize(9.0), 9.0, key, 0.9 * aa)
+            stext(fmtms(avg), tx, qy + ux(2.0), 9.0, ms_key(avg), 0.8 * aa)
+            bind px0 = qx
+            bind py0 = qy
+        } else {
+            dashline(px0, py0, qx, qy, pcol("ink"), 0.4 * aa)
+            setcola(pcol("ink"), 0.5 * aa)
+            arcpx(qx, qy, ux(4.0), 0.0, 6.2831853)
+            bind px0 = qx
+            bind py0 = qy
+        }
+        bind i = i + 1.0
+    }
+    return 0
+}
+
+# ---------- DNS ----------
+fn rtype_key(ty) {
+    if ty == "A" { return "call" }
+    if ty == "AAAA" { return "fn" }
+    if ty == "CNAME" { return "lit" }
+    if ty == "MX" { return "bind" }
+    if ty == "NS" { return "ctl" }
+    if ty == "SOA" { return "asm" }
+    if ty == "PTR" { return "call" }
+    return "mod"
+}
+
+fn tab_dns(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    bind go = toolbar(top + ux(6.0), "in_dns", "NAME OR ADDRESS, THEN ENTER", "call", "LOOKUP", aa)
+    # optional server
+    bind sx = ux(30.0) + wdt * 0.36 + ux(14.0) + button_w("LOOKUP") + ux(26.0)
+    stext("SERVER", sx, top + ux(6.0) + (tsize(14.0) + ux(14.0) - tsize(11.0)) * 0.5, 11.0, "ink", 0.7 * aa)
+    if inputfield(sx + stext_w("SERVER", 11.0) + ux(10.0), top + ux(6.0), wdt * 0.16, "in_dnssrv", "RESOLVER", "call", aa) == 1 { bind go = 1 }
+    if go == 1 {
+        if len(str_trim(st_get("in_dns", ""))) > 0 { dns_begin(str_trim(st_get("in_dns", "")), str_trim(st_get("in_dnssrv", ""))) }
+    }
+    dns_poll(t)
+    bind sy = top + ux(50.0)
+    if len(st_get("dn_err", "")) > 0 {
+        status_line(ux(30.0), sy, st_get("dn_err", "") + " . RESOLVER " + st_get("dn_server", ""), "lit", aa)
+    } else {
+        if len(st_get("dn_target", "")) > 0 {
+            bind word2 = "ASKING"
+            if st_get("dn_done", 0.0) > 0.5 { bind word2 = fmtint(st_llen("dn_type")) + " RECORDS" }
+            status_line(ux(30.0), sy, "LOOKUP " + str_upper(st_get("dn_target", "")) + " . RESOLVER " + st_get("dn_server", "") + " . " + word2, "call", aa)
+        } else {
+            status_line(ux(30.0), sy, "A, AAAA, CNAME, MX, NS, TXT, SOA AND CAA FOR A NAME . PTR FOR AN ADDRESS", "ink", aa)
+        }
+    }
+    bind cy = sy + ux(30.0)
+    bind ch = hgt - cy - ux(60.0)
+    bind gw = wdt * 0.5
+    framebox(ux(30.0), cy, gw, ch, "RECORDS", "ink", 0.8 * aa)
+    if net_full() == false {
+        pathtest_panel(ux(30.0) + gw + ux(26.0), cy, wdt - gw - ux(92.0), ch, aa)
+        return 0
+    }
+    dns_graph(ux(30.0) + gw * 0.5, cy + ch * 0.5, ch * 0.32, gw, t, dt, aa)
+    # right: timings and the table
+    bind px = ux(30.0) + gw + ux(26.0)
+    bind pw = wdt - px - ux(36.0)
+    bind th = ch * 0.34
+    panelbox(px, cy, pw, th, "QUERY TIME", "call", aa)
+    bind nq = st_llen("dt_type")
+    bind lp = (th - ux(30.0)) / 9.0
+    if lp > tsize(16.0) { bind lp = tsize(16.0) }
+    bind qmax = 0.0
+    bind i = 0.0
+    while i < nq {
+        if st_lget("dt_ms", i) > qmax { bind qmax = st_lget("dt_ms", i) }
+        bind i = i + 1.0
+    }
+    bind qmax = nice_ceil(qmax)
+    bind i = 0.0
+    while i < nq {
+        bind yy = cy + ux(18.0) + i * lp
+        bind ty = st_lget("dt_type", i)
+        bind ms = st_lget("dt_ms", i)
+        bind stt = st_lget("dt_status", i)
+        bind key = rtype_key(ty)
+        stext(ty, px + ux(16.0), yy, 10.5, key, aa)
+        hbar(px + tsize(64.0), yy + ux(1.0), pw * 0.55, tsize(9.0), ms / qmax, key, aa)
+        bind note = fmtms(ms)
+        if stt != "ok" { bind note = note + " . " + str_upper(stt) }
+        stext(note, px + tsize(70.0) + pw * 0.55, yy, 10.0, "ink", 0.85 * aa)
+        bind i = i + 1.0
+    }
+    bind ty2 = cy + th + ux(26.0)
+    bind tbh = ch - th - ux(26.0)
+    panelbox(px, ty2, pw, tbh, "ANSWERS", "call", aa)
+    bind n = st_llen("dn_type")
+    bind rp = tsize(16.0)
+    bind vis = floor((tbh - ux(30.0)) / rp)
+    bind s0 = scroll_rows("sc_dns", n, vis, px, ty2 + ux(14.0), pw, vis * rp)
+    bind r = 0.0
+    while r < vis {
+        bind k = s0 + r
+        if k < n {
+            bind yy = ty2 + ux(18.0) + r * rp
+            bind ty = st_lget("dn_type", k)
+            bind key = rtype_key(ty)
+            stext(ty, px + ux(16.0), yy, 10.5, key, aa)
+            etext(clipn(st_lget("dn_data", k), floor((pw - tsize(150.0)) / tsize(7.4))), px + tsize(64.0), yy, 10.5, key, aa)
+            # TTL as a bar against a day
+            bind ttl = st_lget("dn_ttl", k)
+            hbar(px + pw - tsize(80.0), yy + ux(2.0), tsize(40.0), tsize(8.0), log10(1.0 + ttl) / log10(86401.0), "ink", aa)
+            stextr(fmtage(ttl), px + pw - ux(12.0), yy, 9.5, "ink", 0.8 * aa)
+        }
+        bind r = r + 1.0
+    }
+    return 0
+}
+
+# the name in the middle, one branch per record type, its answers as leaves
+fn dns_graph(cx, cy, R, gw, t, dt, aa) {
+    bind n = st_llen("dn_type")
+    bind tgt = st_get("dn_target", "")
+    if len(tgt) < 1 { return 0 }
+    # the distinct types, in answer order
+    bind types = list_new()
+    bind i = 0.0
+    while i < n {
+        bind ty = st_lget("dn_type", i)
+        bind seen = 0
+        bind k = 0
+        while k < len(types) {
+            if list_get(types, k) == ty { bind seen = 1 }
+            bind k = k + 1
+        }
+        if seen == 0 { bind types = list_push(types, ty) }
+        bind i = i + 1.0
+    }
+    bind nt = len(types)
+    bind spin = st_get("dg_ph", 0.0) + dt * 0.02 * st_get("motion", 1.0)
+    st_set("dg_ph", spin)
+    bind k = 0
+    while k < nt {
+        bind ty = list_get(types, k)
+        bind key = rtype_key(ty)
+        bind phi = spin + k * 6.2831853 / nt
+        bind bx = ckx(cx, R * 0.5, phi)
+        bind by = cky(cy, R * 0.5, phi)
+        connector(cx, cy, bx, by, key, 1, 0.8 * aa)
+        if st_get("p_packets", 1.0) > 0.5 { packets("dg" + ty, cx, cy, bx, by, key, 1.0, t, 0.7 * aa) }
+        node(key, bx, by, ux(10.0), 3.0, aa)
+        stextc(ty, bx, by + ux(14.0), 10.0, key, aa)
+        # leaves
+        bind leaves = 0.0
+        bind i = 0.0
+        while i < n {
+            if st_lget("dn_type", i) == ty { bind leaves = leaves + 1.0 }
+            bind i = i + 1.0
+        }
+        bind li = 0.0
+        bind i = 0.0
+        while i < n {
+            if st_lget("dn_type", i) == ty {
+                if li < 6.0 {
+                    bind spread = 0.5
+                    if leaves > 1.0 { bind spread = 0.9 / (leaves - 1.0) }
+                    bind lphi = phi
+                    if leaves > 1.0 { bind lphi = phi - 0.45 + li * spread }
+                    if leaves > 6.0 { bind lphi = phi - 0.45 + li * 0.18 }
+                    bind lx = ckx(cx, R, lphi)
+                    bind ly = cky(cy, R, lphi)
+                    dashline(bx, by, lx, ly, pcol(key), 0.6 * aa)
+                    node(key, lx, ly, ux(5.0), 2.0, aa)
+                    bind lab = clipn(st_lget("dn_data", i), 26)
+                    bind tx = lx + ux(9.0)
+                    if sin(lphi) < 0.0 { bind tx = lx - ux(9.0) - etext_w(lab, 9.5) }
+                    bind fl = cx - gw * 0.5 + ux(14.0)
+                    bind fr = cx + gw * 0.5 - ux(14.0)
+                    if tx < fl { bind tx = fl }
+                    if tx + etext_w(lab, 9.5) > fr { bind tx = fr - etext_w(lab, 9.5) }
+                    # the narrow page lists every answer under the graph: no leaf labels there
+                    if st_get("narrow", 0.0) < 0.5 { etext(lab, tx, ly - tsize(9.5) * 0.5, 9.5, key, 0.9 * aa) }
+                }
+                bind li = li + 1.0
+            }
+            bind i = i + 1.0
+        }
+        bind k = k + 1
+    }
+    node("mod", cx, cy, ux(14.0), 3.0, aa)
+    px_rect(snapx(cx - etext_w(clipn(tgt, 30), 12.0) * 0.5 - ux(6.0)), snapx(cy + ux(20.0)), snapx(etext_w(clipn(tgt, 30), 12.0) + ux(12.0)), snapx(tsize(16.0)), 0.0, 0.85)
+    etextc(clipn(tgt, 30), cx, cy + ux(22.0), 12.0, "mod", aa)
+    if n < 1.0 {
+        if st_get("dn_done", 0.0) > 0.5 { stextc("NO ANSWERS", cx, cy + ux(50.0), 12.0, "asm", aa) }
+    }
+    return 0
+}
+
+# ---------- WHOIS ----------
+fn ip_num(ip) {
+    bind p = str_split(str_trim(ip), ".")
+    if len(p) != 4 { return 0.0 - 1.0 }
+    return to_number(list_get(p, 0)) * 16777216.0 + to_number(list_get(p, 1)) * 65536.0 + to_number(list_get(p, 2)) * 256.0 + to_number(list_get(p, 3))
+}
+
+# "a.b.c.d - e.f.g.h" or "a.b.c.d/nn" -> [start, end] as numbers, or []
+fn range_of(rng, cidr) {
+    if has(rng, " - ") == 1 {
+        bind ab = str_split(rng, " - ")
+        bind a = ip_num(field(ab, 0))
+        bind b = ip_num(field(ab, 1))
+        if a >= 0.0 {
+            if b >= a { return [a, b] }
+        }
+    }
+    bind c = field(str_split(cidr, ","), 0)
+    if has(c, "/") == 1 {
+        bind cp = str_split(str_trim(c), "/")
+        bind a = ip_num(field(cp, 0))
+        bind bits = to_number(field(cp, 1))
+        if a >= 0.0 {
+            bind size = pow(2.0, 32.0 - bits)
+            return [a, a + size - 1.0]
+        }
+    }
+    return list_new()
+}
+
+fn tab_whois(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    if toolbar(top + ux(6.0), "in_whois", "ADDRESS OR DOMAIN, THEN ENTER", "lit", "WHOIS", aa) == 1 { whois_begin(str_trim(st_get("in_whois", ""))) }
+    whois_poll(t)
+    bind sy = top + ux(50.0)
+    bind tgt = st_get("wh_target", "")
+    if len(st_get("wh_err", "")) > 0 {
+        status_line(ux(30.0), sy, st_get("wh_err", ""), "asm", aa)
+    } else {
+        if len(tgt) > 0 {
+            bind word2 = "ASKING " + str_upper(lnewest("wh_srv", 0.0, ""))
+            if st_get("wh_done", 0.0) > 0.5 { bind word2 = fmtint(st_llen("wh_txt")) + " LINES FROM " + str_upper(lnewest("wh_srv", 0.0, "")) }
+            status_line(ux(30.0), sy, "WHOIS " + str_upper(tgt) + " . " + word2, "lit", aa)
+        } else {
+            status_line(ux(30.0), sy, "PORT 43: IANA FIRST, THEN THE REGISTRY IT POINTS TO, THEN A DOMAIN'S REGISTRAR", "ink", aa)
+        }
+    }
+    bind cy = sy + ux(30.0)
+    bind ch = hgt - cy - ux(60.0)
+    bind lw = wdt * 0.5
+    # the referral chain
+    bind rh = tsize(14.0) + ux(60.0)
+    panelbox(ux(30.0), cy, lw, rh, "REFERRALS", "lit", aa)
+    bind ns = st_llen("wh_srv")
+    bind sxp = ux(30.0) + ux(90.0)
+    bind sxs = (lw - ux(180.0)) / 2.0
+    bind i = 0.0
+    while i < ns {
+        bind nx = sxp + i * sxs
+        bind ny = cy + rh * 0.42
+        bind key = "lit"
+        if i == 0.0 { bind key = "mod" }
+        if i == ns - 1.0 {
+            if st_get("wh_done", 0.0) > 0.5 { bind key = "ctl" }
+        }
+        if i > 0.0 {
+            connector(nx - sxs, ny, nx, ny, "lit", 1, 0.8 * aa)
+            if st_get("wh_done", 0.0) < 0.5 { packets("wr" + num_str(i), nx - sxs, ny, nx, ny, "lit", 2.0, t, aa) }
+        }
+        node(key, nx, ny, ux(8.0), 3.0, aa)
+        stextc(clipn(str_upper(st_lget("wh_srv", i)), 22), nx, ny + ux(14.0), 9.5, key, aa)
+        bind i = i + 1.0
+    }
+    # the card
+    bind fy = cy + rh + ux(26.0)
+    bind fh = ch - rh - ux(26.0)
+    panelbox(ux(30.0), fy, lw, fh, "HOLDER", "lit", aa)
+    if net_full() == false {
+        pathtest_panel(ux(30.0) + lw + ux(26.0), cy, wdt - lw - ux(92.0), ch, aa)
+        return 0
+    }
+    bind lp = tsize(17.0)
+    bind kx = ux(46.0)
+    bind ky = fy + ux(20.0)
+    bind rows = 0.0
+    bind labels = ["NAME", "HOLDER", "RANGE", "CIDR", "COUNTRY", "ORIGIN AS", "ABUSE", "REGISTRAR", "CREATED", "UPDATED", "EXPIRES"]
+    bind keys = ["wf_name", "wf_org", "wf_range", "wf_cidr", "wf_country", "wf_as", "wf_abuse", "wf_reg", "wf_created", "wf_updated", "wf_expires"]
+    bind hues = ["lit", "mod", "call", "call", "ctl", "fn", "asm", "bind", "ink", "ink", "lit"]
+    bind k = 0
+    while k < 11 {
+        bind v = st_get(list_get(keys, k), "")
+        if len(v) > 0 {
+            if st_get("wh_done", 0.0) > 0.5 {
+                kv(kx, ky + rows * lp, list_get(labels, k), clipn(str_upper(v), 46), list_get(hues, k), aa)
+                bind rows = rows + 1.0
+            }
+        }
+        bind k = k + 1
+    }
+    bind nns = st_llen("wf_ns")
+    if nns > 0.0 {
+        if st_get("wh_done", 0.0) > 0.5 {
+            bind j = 0.0
+            while j < nns {
+                bind lab = ""
+                if j == 0.0 { bind lab = "NAME SERVERS" }
+                kv(kx, ky + rows * lp, lab, str_upper(st_lget("wf_ns", j)), "ctl", aa)
+                bind rows = rows + 1.0
+                bind j = j + 1.0
+            }
+        }
+    }
+    # an address block: where it sits in its /8 and in the whole IPv4 space
+    bind rg = range_of(st_get("wf_range", ""), st_get("wf_cidr", ""))
+    if len(rg) == 2 {
+        if st_get("wh_done", 0.0) > 0.5 {
+            bind ry = ky + rows * lp + ux(16.0)
+            if ry < fy + fh - ux(90.0) {
+                addr_ruler(kx, ry, lw - ux(32.0), list_get(rg, 0), list_get(rg, 1), ip_num(tgt), aa)
+            }
+        }
+    }
+    # the raw answer
+    bind px = ux(30.0) + lw + ux(26.0)
+    bind pw = wdt - px - ux(36.0)
+    framebox(px, cy, pw, ch, "ANSWER", "ink", 0.75 * aa)
+    bind n = st_llen("wh_txt")
+    bind rp = tsize(14.0)
+    bind vis = floor((ch - ux(40.0)) / rp)
+    bind s0 = scroll_rows("wh_scroll", n, vis, px + ux(16.0), cy + ux(20.0), pw - ux(32.0), vis * rp)
+    bind maxc = floor((pw - ux(50.0)) / etext_w("0", 10.0))
+    bind r = 0.0
+    while r < vis {
+        bind k2 = s0 + r
+        if k2 < n {
+            bind ln = st_lget("wh_txt", k2)
+            bind key = "ink"
+            bind al = 0.75
+            if begins(str_trim(ln), "%") == 1 || begins(str_trim(ln), "#") == 1 { bind al = 0.4 }
+            if has(ln, ":") == 1 {
+                if begins(str_trim(ln), "%") == 0 {
+                    if begins(str_trim(ln), "#") == 0 { bind key = "lit" }
+                }
+            }
+            etext(clipn(ln, maxc), px + ux(20.0), cy + ux(20.0) + r * rp, 10.0, key, al * aa)
+        }
+        bind r = r + 1.0
+    }
+    return 0
+}
+
+fn addr_ruler(x, y, w, a, b, me, aa) {
+    bind h = ux(16.0)
+    # the whole IPv4 space
+    stext("IPV4 SPACE", x, y, 10.0, "ink", 0.7 * aa)
+    bind by = y + tsize(14.0)
+    px_outline(snapx(x), snapx(by), snapx(w), snapx(h), pcol("ink"), 0.5 * aa)
+    bind k = 0.0
+    while k <= 8.0 {
+        bind tx = x + w * k / 8.0
+        px_line(tx, by + h, tx, by + h + ux(4.0), pcol("ink"), 0.5 * aa)
+        bind k = k + 1.0
+    }
+    bind sx = x + w * a / 4294967296.0
+    bind sw = w * (b - a + 1.0) / 4294967296.0
+    if sw < 2.0 { bind sw = 2.0 }
+    px_rect(snapx(sx), snapx(by), snapx(sw), snapx(h), pcol("lit"), 0.8 * aa)
+    # the /8 it lives in, magnified
+    bind o8 = floor(a / 16777216.0)
+    bind y2 = by + h + ux(20.0)
+    stext("INSIDE " + fmtint(o8) + ".0.0.0/8", x, y2, 10.0, "ink", 0.7 * aa)
+    bind by2 = y2 + tsize(14.0)
+    px_outline(snapx(x), snapx(by2), snapx(w), snapx(h), pcol("lit"), 0.6 * aa)
+    bind base = o8 * 16777216.0
+    bind s2 = x + w * clampf((a - base) / 16777216.0, 0.0, 1.0)
+    bind e2 = x + w * clampf((b + 1.0 - base) / 16777216.0, 0.0, 1.0)
+    if e2 - s2 < 2.0 { bind e2 = s2 + 2.0 }
+    px_outline(snapx(s2), snapx(by2), snapx(e2 - s2), snapx(h), pcol("lit"), aa)
+    px_hatch(snapx(s2) + 1.0, snapx(by2) + 1.0, snapx(e2 - s2) - 2.0, snapx(h) - 2.0, pcol("lit"), 45.0, ux(3.0), 0.6 * aa)
+    if me >= a {
+        if me <= b {
+            bind mx2 = x + w * clampf((me - base) / 16777216.0, 0.0, 1.0)
+            thick(mx2, by2 - ux(4.0), mx2, by2 + h + ux(4.0), pcol("mod"), aa)
+        }
+    }
+    bind size = b - a + 1.0
+    bind note = fmtint(size) + " ADDRESSES"
+    if size >= 1000000.0 { bind note = fmt1(size / 1000000.0) + " MILLION ADDRESSES" }
+    stext(note, x, by2 + h + ux(8.0), 10.0, "lit", 0.9 * aa)
+    return 0
+}
+
+# ---------- PACKETS ----------
+fn tab_packets(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    cap_poll(t)
+    bind x = ux(30.0)
+    bind y = top + ux(8.0)
+    bind state = st_get("cap_state", "")
+    bind on = st_get("cap_on", 0.0) > 0.5
+    if net_full() {
+        bind label = "START CAPTURE . ADMIN"
+        if os_win() == false { bind label = "START CAPTURE" }
+        if on {
+            if button(x, y, "STOP CAPTURE", "asm", aa) == 1 { cap_stop() }
+        } else {
+            if button(x, y, label, "lit", aa) == 1 { cap_start() }
+        }
+    }
+    bind sx = x + button_w("START CAPTURE . ADMIN") + ux(20.0)
+    bind msg = "A RAW SOCKET SEES EVERY IPV4 PACKET; WINDOWS ALLOWS THAT ONLY TO AN ADMINISTRATOR (A UAC PROMPT ASKS)"
+    bind mk = "ink"
+    if state == "asking" { bind msg = "WAITING FOR THE UAC PROMPT . " + fmtint(t - st_get("cap_t0", t)) + " S" }
+    if state == "running" {
+        bind msg = "CAPTURING ON " + st_get("cap_ip", "") + " . " + fmtint(st_get("cap_pps", 0.0)) + " PKT/S . " + fmtrate(st_get("cap_bps", 0.0)) + " . " + fmtint(st_get("cap_total", 0.0)) + " SEEN"
+        bind mk = "ctl"
+    }
+    if state == "stopped" { bind msg = "STOPPED . " + fmtint(st_get("cap_total", 0.0)) + " PACKETS WERE SEEN" }
+    if begins(state, "denied") == 1 {
+        bind msg = "THE CAPTURE WAS REFUSED: " + str_upper(str_slice(state, 8, len(state) - 8))
+        bind mk = "asm"
+    }
+    if os_win() == false {
+        if net_full() == false {
+            bind msg = "THE LINGOS KERNEL GIVES APPS ITS BYTE COUNTERS, NOT ITS FRAMES: THOSE ARE BELOW"
+        } else {
+            if state != "running" {
+                if begins(state, "denied") == 0 {
+                    bind msg = "THE KERNEL KEEPS THE HEADERS OF EVERY IPV4 FRAME THIS MACHINE SENDS AND RECEIVES, IN MEMORY ONLY"
+                }
+            }
+        }
+    }
+    lamp(sx + ux(6.0), y + tsize(12.0) * 0.5 + ux(7.0), state == "running", "ctl", aa)
+    stext(msg, sx + ux(20.0), y + ux(7.0), 11.0, mk, aa)
+    bind cy = y + ux(46.0)
+    bind ch = hgt - cy - ux(60.0)
+    bind np = st_llen("pk_seq")
+    if np < 1.0 {
+        packets_counters(wdt, cy, ch, t, dt, aa)
+        return 0
+    }
+    # left: the packet list
+    bind lw = wdt * 0.56
+    framebox(x, cy, lw, ch, "PACKETS . NEWEST LAST", "ink", 0.8 * aa)
+    bind ix = x + ux(22.0)
+    bind iw = lw - ux(44.0)
+    bind hy = cy + ux(20.0)
+    bind cols = [0.0, 0.08, 0.17, 0.26, 0.62, 0.71]
+    bind names = ["#", "TIME", "PROTO", "SOURCE  >  DESTINATION", "LEN", "INFO"]
+    bind c = 0
+    while c < 6 {
+        stext(list_get(names, c), ix + iw * list_get(cols, c), hy, 10.0, "ink", 0.8 * aa)
+        bind c = c + 1
+    }
+    px_line(ix, hy + tsize(12.0) + ux(4.0), ix + iw, hy + tsize(12.0) + ux(4.0), pcol("ink"), 0.5 * aa)
+    bind rp = tsize(14.0)
+    bind ry0 = hy + tsize(12.0) + ux(10.0)
+    bind vis = floor((cy + ch - ux(20.0) - ry0) / rp)
+    # follow the newest unless the list was scrolled up
+    bind follow = st_get("pk_follow", 1.0)
+    bind s0 = st_get("sc_pk", 0.0)
+    if follow > 0.5 { st_set("sc_pk", np) }
+    bind s0 = scroll_rows("sc_pk", np, vis, ix, ry0, iw + ux(10.0), vis * rp)
+    if s0 >= np - vis - 0.5 { st_set("pk_follow", 1.0) } else { st_set("pk_follow", 0.0) }
+    bind selq = st_get("pk_sel", 0.0 - 1.0)
+    bind seli = 0.0 - 1.0
+    bind r = 0.0
+    while r < vis {
+        bind k = s0 + r
+        if k < np {
+            bind yy = ry0 + r * rp
+            bind pr = st_lget("pk_proto", k)
+            bind key = proto_key(pr)
+            bind seq = st_lget("pk_seq", k)
+            bind hov = hitrect(mx_(), my_(), ix, yy - ux(1.0), iw, rp)
+            if seq == selq {
+                px_rect(snapx(ix - ux(4.0)), snapx(yy - ux(2.0)), snapx(iw + ux(8.0)), snapx(rp), pcol(key), 0.18 * aa)
+                bind seli = k
+            }
+            if hov == 1 {
+                px_outline(snapx(ix - ux(4.0)), snapx(yy - ux(2.0)), snapx(iw + ux(8.0)), snapx(rp), pcol(key), 0.6 * aa)
+                if click_() {
+                    st_set("pk_sel", seq)
+                    st_set("pk_follow", 0.0)
+                    ui_click()
+                }
+            }
+            bind dir = st_lget("pk_dir", k)
+            bind arrow = ">"
+            if dir == "in" { bind arrow = "<" }
+            stext(fmtint(seq), ix + iw * list_get(cols, 0), yy, 9.5, "ink", 0.7 * aa)
+            stext(fmt1(st_lget("pk_ms", k) / 1000.0), ix + iw * list_get(cols, 1), yy, 9.5, "ink", 0.8 * aa)
+            stext(pr, ix + iw * list_get(cols, 2), yy, 9.5, key, aa)
+            bind sp = st_lget("pk_sport", k)
+            bind dpp = st_lget("pk_dport", k)
+            bind src = st_lget("pk_src", k)
+            if len(sp) > 0 { bind src = src + ":" + sp }
+            bind dst = st_lget("pk_dst", k)
+            if len(dpp) > 0 { bind dst = dst + ":" + dpp }
+            stext(clipn(src + " " + arrow + " " + dst, 46), ix + iw * list_get(cols, 3), yy, 9.5, key, 0.95 * aa)
+            stext(fmtint(st_lget("pk_len", k)), ix + iw * list_get(cols, 4), yy, 9.5, "ink", 0.85 * aa)
+            bind inf = st_lget("pk_flags", k)
+            if len(inf) > 0 { bind inf = "[" + inf + "] " }
+            stext(clipn(str_upper(inf + st_lget("pk_info", k)), 30), ix + iw * list_get(cols, 5), yy, 9.5, key, 0.8 * aa)
+        }
+        bind r = r + 1.0
+    }
+    if seli < 0.0 { bind seli = np - 1.0 }
+    # right: protocol mix, rate, and the selected packet opened up
+    bind px = x + lw + ux(26.0)
+    bind pw = wdt - px - ux(36.0)
+    bind mh = ch * 0.3
+    panelbox(px, cy, pw, mh, "PROTOCOLS", "fn", aa)
+    proto_mix(px, cy, pw, mh, t, dt, aa)
+    bind ay = cy + mh + ux(26.0)
+    bind ah = ch - mh - ux(26.0)
+    panelbox(px, ay, pw, ah, "PACKET " + fmtint(st_lget("pk_seq", seli)), proto_key(st_lget("pk_proto", seli)), aa)
+    anatomy(px + ux(16.0), ay + ux(20.0), pw - ux(32.0), ah * 0.42, seli, aa)
+    hexdump(px + ux(16.0), ay + ux(28.0) + ah * 0.42, pw - ux(32.0), ah * 0.58 - ux(44.0), st_lget("pk_hex", seli), aa)
+    return 0
+}
+
+fn proto_key(p) {
+    if p == "TCP" { return "ctl" }
+    if p == "UDP" { return "bind" }
+    if p == "DNS" { return "call" }
+    if p == "QUIC" { return "fn" }
+    if p == "ICMP" { return "asm" }
+    if p == "NTP" { return "lit" }
+    if p == "DHCP" { return "lit" }
+    if p == "MDNS" { return "call" }
+    if p == "SSDP" { return "lit" }
+    return "mod"
+}
+
+fn proto_mix(x, y, w, h, t, dt, aa) {
+    bind names = ["TCP", "QUIC", "UDP", "DNS", "ICMP", "OTHER"]
+    bind keys = ["ctl", "fn", "bind", "call", "asm", "mod"]
+    bind cnt = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    bind n = st_llen("pk_proto")
+    bind i = 0.0
+    while i < n {
+        bind p = st_lget("pk_proto", i)
+        bind b = 5
+        if p == "TCP" { bind b = 0 }
+        if p == "QUIC" { bind b = 1 }
+        if p == "UDP" { bind b = 2 }
+        if p == "NTP" { bind b = 2 }
+        if p == "DHCP" { bind b = 2 }
+        if p == "SSDP" { bind b = 2 }
+        if p == "DNS" { bind b = 3 }
+        if p == "MDNS" { bind b = 3 }
+        if p == "ICMP" { bind b = 4 }
+        bind cnt = list_set(cnt, b, list_get(cnt, b) + 1.0)
+        bind i = i + 1.0
+    }
+    bind r = h * 0.34
+    bind cx = x + r + ux(26.0)
+    bind cy = y + h * 0.52
+    sharering(cx, cy, r * 0.6, r, cnt, keys, st_get("ring_ph", 0.0), aa)
+    stextc(fmtint(st_get("cap_pps", 0.0)), cx, cy - tsize(8.0), 13.0, "fn", aa)
+    stextc("PKT/S", cx, cy + tsize(6.0), 8.5, "ink", 0.8 * aa)
+    bind lx = cx + r + ux(24.0)
+    bind lp = (h - ux(30.0)) / 6.0
+    bind k = 0
+    while k < 6 {
+        bind yy = y + ux(18.0) + k * lp
+        node(list_get(keys, k), lx + ux(5.0), yy + tsize(10.0) * 0.5, ux(4.5), 2.0, aa)
+        stext(list_get(names, k), lx + ux(16.0), yy, 10.0, list_get(keys, k), aa)
+        bind pct = 0.0
+        if n > 0.0 { bind pct = list_get(cnt, k) / n * 100.0 }
+        stext(fmtint(pct) + "%", lx + tsize(64.0), yy, 10.0, "ink", 0.85 * aa)
+        bind k = k + 1
+    }
+    bind cxw = x + w * 0.62
+    linechart(cxw, y + ux(20.0), w * 0.36 - ux(14.0), h - ux(52.0), "hx_pps", 60.0, 0.0, "fn", "", "", "PACKETS PER SECOND", "pps", aa)
+    return 0
+}
+
+# the selected packet's layers, as stacked boxes with their fields
+fn anatomy(x, y, w, h, i, aa) {
+    bind pr = st_lget("pk_proto", i)
+    bind key = proto_key(pr)
+    bind lh = h / 3.0 - ux(6.0)
+    # IPv4
+    bind lp = tsize(14.0)
+    px_outline(snapx(x), snapx(y), snapx(w), snapx(lh), pcol("call"), 0.8 * aa)
+    stext("IPV4", x + ux(10.0), y + ux(6.0), 10.0, "call", aa)
+    stext(st_lget("pk_src", i) + "  >  " + st_lget("pk_dst", i), x + tsize(52.0), y + ux(6.0), 10.0, "call", aa)
+    stext("TTL " + fmtint(st_lget("pk_ttl", i)) + " . TOTAL " + fmtint(st_lget("pk_len", i)) + " BYTES . " + str_upper(st_lget("pk_dir", i)) + "BOUND", x + tsize(52.0), y + ux(6.0) + lp, 10.0, "ink", 0.85 * aa)
+    # transport
+    bind y2 = y + lh + ux(6.0)
+    px_outline(snapx(x + ux(12.0)), snapx(y2), snapx(w - ux(12.0)), snapx(lh), pcol(key), 0.8 * aa)
+    bind tl = pr
+    if pr == "DNS" || pr == "QUIC" || pr == "NTP" || pr == "DHCP" || pr == "MDNS" || pr == "SSDP" { bind tl = "UDP" }
+    stext(tl, x + ux(22.0), y2 + ux(6.0), 10.0, key, aa)
+    bind sp = st_lget("pk_sport", i)
+    bind dpp = st_lget("pk_dport", i)
+    if len(sp) > 0 {
+        bind svc = port_name(dpp)
+        if len(svc) < 1 { bind svc = port_name(sp) }
+        stext("PORT " + sp + "  >  " + dpp + "  " + svc, x + tsize(64.0), y2 + ux(6.0), 10.0, key, aa)
+    }
+    bind fl = st_lget("pk_flags", i)
+    bind info = str_upper(st_lget("pk_info", i))
+    if len(fl) > 0 { bind info = "FLAGS " + fl + " . " + info }
+    stext(clipn(info, floor((w - tsize(80.0)) / tsize(7.0))), x + tsize(64.0), y2 + ux(6.0) + lp, 10.0, "ink", 0.85 * aa)
+    # flags as lamps for TCP
+    if tl == "TCP" {
+        bind fx = x + w - tsize(150.0)
+        bind names = ["S", "A", "P", "F", "R", "U"]
+        bind k = 0
+        while k < 6 {
+            bind f = list_get(names, k)
+            lamp(fx + k * tsize(22.0), y2 + lh - ux(12.0), has(fl, f) == 1, key, aa)
+            stext(f, fx + k * tsize(22.0) + ux(8.0), y2 + lh - ux(12.0) - tsize(9.0) * 0.5, 9.0, key, 0.8 * aa)
+            bind k = k + 1
+        }
+    }
+    # payload
+    bind y3 = y2 + lh + ux(6.0)
+    px_outline(snapx(x + ux(24.0)), snapx(y3), snapx(w - ux(24.0)), snapx(lh), pcol("mod"), 0.6 * aa)
+    bind dn = 0.0
+    bind parts = str_split(st_lget("pk_info", i), " ")
+    bind k = 0
+    while k < len(parts) {
+        if list_get(parts, k) == "data" { bind dn = to_number(field(parts, k + 1)) }
+        bind k = k + 1
+    }
+    stext("PAYLOAD", x + ux(34.0), y3 + ux(6.0), 10.0, "mod", aa)
+    stext(fmtint(dn) + " BYTES . CONTENT NOT KEPT BEYOND THE FIRST 64 BYTES OF THE PACKET", x + tsize(80.0), y3 + ux(6.0), 10.0, "ink", 0.75 * aa)
+    bind tot = st_lget("pk_len", i)
+    if tot > 0.0 { hbar(x + tsize(80.0), y3 + ux(8.0) + lp, w - tsize(110.0), tsize(6.0), dn / tot, "mod", aa) }
+    return 0
+}
+
+fn hexdump(x, y, w, h, hex, aa) {
+    bind n = floor(len(hex) / 2.0)
+    bind rp = tsize(14.0)
+    bind cw = etext_w("00", 10.0) + ux(6.0)
+    bind per = 16.0
+    if cw * 16.0 + tsize(160.0) > w { bind per = 8.0 }
+    bind r = 0.0
+    bind rows = floor(h / rp)
+    while r * per < n {
+        if r < rows {
+            bind yy = y + r * rp
+            etext(padl(num_str(r * per), 4), x, yy, 10.0, "ink", 0.5 * aa)
+            bind asc = ""
+            bind k = 0.0
+            while k < per {
+                bind b = r * per + k
+                if b < n {
+                    bind hx = str_slice(hex, b * 2.0, 2)
+                    # the IPv4 header (20), transport header (next 20) and payload, in their hues
+                    bind key = "call"
+                    if b >= 20.0 { bind key = "ctl" }
+                    if b >= 40.0 { bind key = "mod" }
+                    etext(hx, x + tsize(40.0) + k * cw, yy, 10.0, key, 0.9 * aa)
+                    bind v = hexval(hx)
+                    if v >= 32.0 {
+                        if v < 127.0 { bind asc = asc + chr(v) } else { bind asc = asc + "." }
+                    } else {
+                        bind asc = asc + "."
+                    }
+                }
+                bind k = k + 1.0
+            }
+            etext(asc, x + tsize(48.0) + per * cw, yy, 10.0, "ink", 0.7 * aa)
+        }
+        bind r = r + 1.0
+    }
+    return 0
+}
+
+fn hexval(h) {
+    bind digits = "0123456789ABCDEF"
+    return str_find(digits, str_slice(h, 0, 1)) * 16.0 + str_find(digits, str_slice(h, 1, 1))
+}
+
+# no capture: the protocol counters every user may read
+fn packets_counters(wdt, cy, ch, t, dt, aa) {
+    bind x = ux(30.0)
+    bind w = wdt * 0.62
+    bind gh = (ch - ux(142.0)) / 3.0
+    if net_full() == false {
+        panelbox(x, cy, w, ch, "NET0 BYTES", "call", aa)
+        linechart(x + ux(16.0), cy + ux(24.0), w - ux(32.0), ch - ux(70.0), "hx_rx", 120.0, 0.0, "call", "hx_tx", "lit", "RECEIVE SOLID . SEND DOTTED", "bytes", aa)
+        feed(x + w + ux(26.0), cy, wdt - w - ux(92.0), ch, aa)
+        return 0
+    }
+    panelbox(x, cy, w, gh + ux(30.0), "TCP SEGMENTS", "ctl", aa)
+    linechart(x + ux(16.0), cy + ux(18.0), w - ux(32.0), gh - ux(10.0), "hx_tcp_in", 120.0, 0.0, "ctl", "hx_tcp_out", "lit", "IN SOLID . OUT DOTTED . " + fmtint(st_get("pr_tcp_in", 0.0)) + " IN . " + fmtint(st_get("pr_tcp_out", 0.0)) + " OUT /S", "pps", aa)
+    bind y2 = cy + gh + ux(56.0)
+    panelbox(x, y2, w, gh + ux(30.0), "UDP DATAGRAMS", "bind", aa)
+    linechart(x + ux(16.0), y2 + ux(18.0), w - ux(32.0), gh - ux(10.0), "hx_udp_in", 120.0, 0.0, "bind", "hx_udp_out", "call", "IN SOLID . OUT DOTTED . " + fmtint(st_get("pr_udp_in", 0.0)) + " IN . " + fmtint(st_get("pr_udp_out", 0.0)) + " OUT /S", "pps", aa)
+    bind y3 = y2 + gh + ux(56.0)
+    panelbox(x, y3, w, gh + ux(30.0), "TROUBLE", "asm", aa)
+    linechart(x + ux(16.0), y3 + ux(18.0), w - ux(32.0), gh - ux(10.0), "hx_tcp_rtx", 120.0, 0.0, "asm", "hx_icmp_in", "fn", "RETRANSMITTED SOLID . ICMP IN DOTTED . " + fmtint(st_get("pr_tcp_rtx", 0.0)) + " RTX /S", "pps", aa)
+    feed(x + w + ux(26.0), cy, wdt - w - ux(92.0), ch, aa)
+    return 0
+}
+
+# ---------- IFACE ----------
+fn tab_iface(wdt, hgt, t, dt, aa) {
+    bind top = ctop()
+    bind n = st_llen("i_name")
+    bind x = ux(30.0)
+    bind cy = top + ux(8.0)
+    bind ch = hgt - cy - ux(56.0)
+    bind lw = wdt * 0.62
+    # interface cards, two columns
+    bind cols = 2.0
+    if n < 2.0 { bind cols = 1.0 }
+    bind rows = ceil(n / cols)
+    if rows < 1.0 { bind rows = 1.0 }
+    bind cw = (lw - ux(20.0) * (cols - 1.0)) / cols
+    bind chh = (ch - ux(26.0) * (rows - 1.0)) / rows
+    bind i = 0.0
+    while i < n {
+        bind gx = x + (i % cols) * (cw + ux(20.0))
+        bind gy = cy + floor(i / cols) * (chh + ux(26.0))
+        iface_card(gx, gy, cw, chh, i, t, dt, aa)
+        bind i = i + 1.0
+    }
+    if n < 1.0 { stext("WAITING FOR THE COLLECTOR", x, cy + ux(20.0), 12.0, "ink", 0.6 * aa) }
+    # neighbours
+    bind px = x + lw + ux(26.0)
+    bind pw = wdt - px - ux(36.0)
+    if net_full() == false {
+        pathtest_panel(px, cy, pw, ch, aa)
+        return 0
+    }
+    panelbox(px, cy, pw, ch, "NEIGHBOURS . ARP", "mod", aa)
+    neighbours(px + ux(16.0), cy + ux(22.0), pw - ux(32.0), ch - ux(40.0), t, aa)
+    return 0
+}
+
+fn iface_card(x, y, w, h, i, t, dt, aa) {
+    bind nm = st_lget("i_name", i)
+    bind key = "call"
+    if len(st_lget("i_gw", i)) > 0 {
+        if st_lget("i_gw", i) != "0.0.0.0" { bind key = "ctl" }
+    }
+    panelbox(x, y, w, h, clipn(str_upper(ascii_name(nm, "WIRELESS")), 24), key, aa)
+    bind lp = tsize(16.0)
+    bind kx = x + ux(16.0)
+    bind ky = y + ux(18.0)
+    stext(clipn(str_upper(st_lget("i_desc", i)), floor((w - ux(32.0)) / tsize(7.4))), kx, ky, 10.0, "ink", 0.8 * aa)
+    bind ky = ky + lp * 1.2
+    kv(kx, ky, "ADDRESS", st_lget("i_ip", i) + "/" + st_lget("i_pl", i), key, aa)
+    bind gw = st_lget("i_gw", i)
+    if len(gw) < 1 { bind gw = "--" }
+    kv(kx, ky + lp, "GATEWAY", gw, key, aa)
+    bind dns = st_lget("i_dns", i)
+    if len(dns) < 1 { bind dns = "--" }
+    kv(kx, ky + lp * 2.0, "DNS", clipn(dns, 34), "call", aa)
+    bind mac = st_lget("i_mac", i)
+    if len(mac) < 1 { bind mac = "--" }
+    kv(kx, ky + lp * 3.0, "MAC . LINK", mac + " . " + str_upper(st_lget("i_link", i)), "ink", aa)
+    kv(kx, ky + lp * 4.0, "TOTAL", fmtbytes(st_lget("i_rx", i)) + " IN . " + fmtbytes(st_lget("i_tx", i)) + " OUT", "mod", aa)
+    bind gy = ky + lp * 5.4
+    bind gh = y + h - gy - ux(30.0)
+    if gh > ux(30.0) {
+        linechart(kx, gy, w - ux(32.0), gh, "hx_irx_" + nm, 80.0, 0.0, "call", "hx_itx_" + nm, "lit", fmtrate(st_lget("i_rxr", i)) + " IN . " + fmtrate(st_lget("i_txr", i)) + " OUT", "bytes", aa)
+    }
+    return 0
+}
+
+# the ARP cache as a grid of nodes, gateway first, labelled with IP and MAC
+fn neighbours(x, y, w, h, t, aa) {
+    bind n = st_llen("n_ip")
+    if n < 1.0 {
+        stext("NO NEIGHBOURS IN THE CACHE YET", x, y, 11.0, "ink", 0.6 * aa)
+        return 0
+    }
+    bind gws = "|"
+    bind k = 0.0
+    while k < st_llen("i_gw") {
+        bind gws = gws + st_lget("i_gw", k) + "|"
+        bind k = k + 1.0
+    }
+    bind cols = 2.0
+    bind cw = w / cols
+    bind rh = tsize(34.0)
+    bind rows = floor(h / rh)
+    bind i = 0.0
+    while i < n {
+        if i < rows * cols {
+            bind gx = x + (i % cols) * cw
+            bind gy = y + floor(i / cols) * rh
+            bind ip = st_lget("n_ip", i)
+            bind stt = st_lget("n_state", i)
+            bind key = "mod"
+            bind label = ""
+            if has(gws, "|" + ip + "|") == 1 {
+                bind key = "ctl"
+                bind label = " . GATEWAY"
+            }
+            if begins(ip, "224.") == 1 || begins(ip, "239.") == 1 || ip == "255.255.255.255" {
+                bind key = "fn"
+                bind label = " . MULTICAST"
+            }
+            bind den = 1.0
+            if stt == "Reachable" { bind den = 4.0 }
+            if stt == "Stale" { bind den = 2.0 }
+            if stt == "Delay" { bind den = 3.0 }
+            node(key, gx + ux(10.0), gy + ux(10.0), ux(7.0), den, aa)
+            stext(ip + label, gx + ux(26.0), gy, 10.5, key, aa)
+            stext(st_lget("n_mac", i) + " . " + str_upper(stt), gx + ux(26.0), gy + tsize(13.0), 9.0, "ink", 0.75 * aa)
+            if hitrect(mx_(), my_(), gx, gy, cw, rh) == 1 {
+                if click_() { goto_tool(3.0, ip) }
+            }
+        }
+        bind i = i + 1.0
+    }
+    return 0
+}

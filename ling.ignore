@@ -1,0 +1,24 @@
+# --- not for publishing (release sweep 2026-12) ---
+.ling-build/
+.ling-build*.log
+target/
+dist/
+dist.*/
+builds/
+cache/
+__pycache__/
+ling_modules/
+*.log
+*.exe
+*.db
+*.sqlite
+*.sqlite3
+.env
+*.key
+*.pem
+ipling_cache/
+screenshots/
+*.log.*
+.relay/
+.autosave/
+netcache/
